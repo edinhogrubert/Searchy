@@ -206,13 +206,13 @@ if [ -f "$INSTALL_DIR/package.json" ] && [ -f "$INSTALL_DIR/Dockerfile" ] && [ -
   fi
 else
   log_warn "Arquivos da Searchy ainda não encontrados em $INSTALL_DIR."
-  REPO_URL=$(prompt_text "URL do repositório Git para clonar" "https://github.com/edinhogrubert/searchy.git")
+  REPO_URL=$(prompt_text "URL do repositório Git para clonar" "https://github.com/edinhogrubert/Searchy.git")
   if [ -d "$INSTALL_DIR" ] && [ -z "$(ls -A "$INSTALL_DIR")" ]; then
     git clone "$REPO_URL" "$INSTALL_DIR"
   else
     TEMP_CLONE=$(mktemp -d)
     git clone "$REPO_URL" "$TEMP_CLONE"
-    cp -rn "$TEMP_CLONE"/. "$INSTALL_DIR"/
+    cp -a "$TEMP_CLONE"/. "$INSTALL_DIR"/
     rm -rf "$TEMP_CLONE"
   fi
   if [ "$TARGET_USER" != "root" ]; then
