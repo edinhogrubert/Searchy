@@ -1029,6 +1029,7 @@ apiRouter.post(
       reservationIds,
       expiresInMinutes: 15,
     });
+    broadcastLiveUpdate().catch(() => {});
   })
 );
 
@@ -1366,6 +1367,7 @@ apiRouter.post(
       };
     });
 
+    broadcastLiveUpdate().catch(() => {});
     return sendSuccess(res, result, 201);
   })
 );
@@ -3558,12 +3560,21 @@ const liveSseClients: Response[] = [];
 function extractYoutubeId(urlOrId: string): string {
   if (!urlOrId) return 'dQw4w9WgXcQ';
   const clean = urlOrId.trim();
-  if (clean.length === 11 && !clean.includes('/') && !clean.includes('?')) {
+  if (/^[a-zA-Z0-9_-]{11}$/.test(clean)) {
     return clean;
   }
-  const regExp = /^.*(youtu.be\/|v\/|u\/\w\/|embed\/|watch\?v=|&v=)([^#&?]*).*/;
-  const match = clean.match(regExp);
-  return match && match[2].length === 11 ? match[2] : clean;
+  const patterns = [
+    /(?:youtube\.com\/live\/|youtube\.com\/shorts\/|youtube\.com\/embed\/|youtube-nocookie\.com\/embed\/|youtu\.be\/|studio\.youtube\.com\/video\/)([a-zA-Z0-9_-]{11})/,
+    /[?&]v=([a-zA-Z0-9_-]{11})/,
+    /(?:\/v\/|\/u\/\w\/)([a-zA-Z0-9_-]{11})/,
+  ];
+  for (const pattern of patterns) {
+    const match = clean.match(pattern);
+    if (match && match[1]) {
+      return match[1];
+    }
+  }
+  return clean;
 }
 
 async function getEnrichedLiveSession() {
@@ -3662,7 +3673,7 @@ async function getEnrichedLiveSession() {
 
   return {
     ...session,
-    youtubeVideoId: extractYoutubeId(session.youtubeVideoId || session.youtubeUrl),
+    youtubeVideoId: extractYoutubeId(session.youtubeUrl || session.youtubeVideoId),
     activeProduct,
     chatMessages: chatRows.reverse(),
   };
@@ -3695,14 +3706,10 @@ apiRouter.get(
   '/live/stream',
   asyncHandler(async (req, res) => {
     res.setHeader('Content-Type', 'text/event-stream');
-    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
     res.flushHeaders?.();
-
-    const payload = await getEnrichedLiveSession();
-    if (payload) {
-      res.write(`data: ${JSON.stringify(payload)}\n\n`);
-    }
 
     liveSseClients.push(res);
     await db
@@ -3710,12 +3717,28 @@ apiRouter.get(
       .set({ viewerCount: sql`${schema.liveSessions.viewerCount} + 1` })
       .where(eq(schema.liveSessions.id, 'live-main-1'));
 
+    const payload = await getEnrichedLiveSession();
+    if (payload) {
+      res.write(`data: ${JSON.stringify(payload)}\n\n`);
+    }
+    broadcastLiveUpdate().catch(() => {});
+
+    const heartbeatTimer = setInterval(() => {
+      try {
+        res.write(`: keepalive ${Date.now()}\n\n`);
+      } catch {
+        clearInterval(heartbeatTimer);
+      }
+    }, 25000);
+
     req.on('close', () => {
+      clearInterval(heartbeatTimer);
       const idx = liveSseClients.indexOf(res);
       if (idx !== -1) liveSseClients.splice(idx, 1);
       db.update(schema.liveSessions)
         .set({ viewerCount: sql`GREATEST(0, ${schema.liveSessions.viewerCount} - 1)` })
         .where(eq(schema.liveSessions.id, 'live-main-1'))
+        .then(() => broadcastLiveUpdate())
         .catch(() => {});
     });
   })
@@ -3764,6 +3787,70 @@ apiRouter.post(
   })
 );
 
+apiRouter.delete(
+  '/admin/live/chat/:id',
+  requireRole('OWNER', 'EDITOR', 'OPERATOR'),
+  asyncHandler(async (req, res) => {
+    const msgId = String(req.params.id || '').trim();
+    if (!msgId) {
+      return sendError(res, AppError.validation('ID da mensagem é obrigatório.'));
+    }
+
+    await db
+      .delete(schema.liveChatMessages)
+      .where(eq(schema.liveChatMessages.id, msgId));
+
+    await recordAuditEntry(
+      db,
+      req.authUser!.id,
+      'LIVE_CHAT_MESSAGE_DELETED',
+      'LiveChatMessage',
+      msgId,
+      { id: msgId },
+      null,
+      req.ip
+    );
+
+    await broadcastLiveUpdate();
+    return sendSuccess(res, await getEnrichedLiveSession());
+  })
+);
+
+apiRouter.post(
+  '/admin/live/reset-demo',
+  requireRole('OWNER', 'EDITOR', 'OPERATOR'),
+  asyncHandler(async (req, res) => {
+    const activeViewers = Math.max(1, liveSseClients.length);
+
+    await db
+      .delete(schema.liveChatMessages)
+      .where(eq(schema.liveChatMessages.sessionId, 'live-main-1'));
+
+    await db
+      .update(schema.liveSessions)
+      .set({
+        viewerCount: activeViewers,
+        likeCount: 0,
+        updatedAt: new Date(),
+      })
+      .where(eq(schema.liveSessions.id, 'live-main-1'));
+
+    await recordAuditEntry(
+      db,
+      req.authUser!.id,
+      'LIVE_DEMO_DATA_CLEARED',
+      'LiveSession',
+      'live-main-1',
+      null,
+      { viewerCount: activeViewers, likeCount: 0, chatCleared: true },
+      req.ip
+    );
+
+    await broadcastLiveUpdate();
+    return sendSuccess(res, await getEnrichedLiveSession());
+  })
+);
+
 apiRouter.put(
   '/admin/live/session',
   requireRole('OWNER', 'EDITOR', 'OPERATOR'),
@@ -3778,7 +3865,7 @@ apiRouter.put(
 
     if (!current) return sendError(res, AppError.notFound('LiveSession', 'live-main-1'));
 
-    const nextYoutubeUrl = youtubeUrl !== undefined ? String(youtubeUrl) : current.youtubeUrl;
+    const nextYoutubeUrl = youtubeUrl !== undefined ? String(youtubeUrl).trim() : current.youtubeUrl;
     const [updated] = await db
       .update(schema.liveSessions)
       .set({
@@ -3851,7 +3938,7 @@ apiRouter.post(
         pinnedMessage:
           pinnedMessage !== undefined
             ? String(pinnedMessage)
-            : `OFERTA NO AR: ${product.name} com desconto exclusivo de Live!`,
+            : `OFERTA NO AR: ${product.name} com ${discount}% OFF exclusivo na Live!`,
         highlightedAt: new Date(),
         updatedAt: new Date(),
       })

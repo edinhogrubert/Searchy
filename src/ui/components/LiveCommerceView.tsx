@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   ArrowLeft,
   Tv,
@@ -13,6 +13,17 @@ import {
   Zap,
   Share2,
   ChevronRight,
+  Play,
+  Pause,
+  Volume2,
+  VolumeX,
+  Maximize2,
+  Minimize2,
+  Radio,
+  Lock,
+  Unlock,
+  Wifi,
+  RefreshCw,
 } from 'lucide-react';
 import { LiveSessionData, CartItem, StoreSettings } from '../types.ts';
 
@@ -32,6 +43,22 @@ interface FloatingHeart {
   left: number;
 }
 
+function parseYoutubeIdClient(urlOrId?: string): string {
+  if (!urlOrId) return 'dQw4w9WgXcQ';
+  const clean = urlOrId.trim();
+  if (/^[a-zA-Z0-9_-]{11}$/.test(clean)) return clean;
+  const patterns = [
+    /(?:youtube\.com\/live\/|youtube\.com\/shorts\/|youtube\.com\/embed\/|youtube-nocookie\.com\/embed\/|youtu\.be\/|studio\.youtube\.com\/video\/)([a-zA-Z0-9_-]{11})/,
+    /[?&]v=([a-zA-Z0-9_-]{11})/,
+    /(?:\/v\/|\/u\/\w\/)([a-zA-Z0-9_-]{11})/,
+  ];
+  for (const pattern of patterns) {
+    const match = clean.match(pattern);
+    if (match && match[1]) return match[1];
+  }
+  return clean;
+}
+
 export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
   onClose,
   onAddToCart,
@@ -49,56 +76,272 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
   const [floatingIcons, setFloatingIcons] = useState<FloatingHeart[]>([]);
   const [addedSuccess, setAddedSuccess] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [sseConnected, setSseConnected] = useState(true);
+
+  // Estados do Player Proprietário Searchy (YouTube IFrame API via postMessage)
+  const [isPlaying, setIsPlaying] = useState(true);
+  const [isMuted, setIsMuted] = useState(true);
+  const [volume, setVolume] = useState(100);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [cssFullscreen, setCssFullscreen] = useState(false);
+  const [shieldActive, setShieldActive] = useState(true);
+  const [playerReady, setPlayerReady] = useState(false);
+
   const chatScrollRef = useRef<HTMLDivElement>(null);
+  const iframeRef = useRef<HTMLIFrameElement>(null);
+  const playerContainerRef = useRef<HTMLDivElement>(null);
 
+  const syncSelectedVariant = useCallback((data: LiveSessionData) => {
+    if (data.activeProduct && data.activeProduct.variants.length > 0) {
+      setSelectedVariantId((prev) => {
+        if (prev && data.activeProduct!.variants.some((v) => v.id === prev && v.isAvailable)) {
+          return prev;
+        }
+        const firstAvailable =
+          data.activeProduct!.variants.find((v) => v.isAvailable) ||
+          data.activeProduct!.variants[0];
+        return firstAvailable ? firstAvailable.id : null;
+      });
+    }
+  }, []);
+
+  const fetchCurrentSession = useCallback(async () => {
+    try {
+      const res = await fetch('/api/v1/live/current');
+      const json = await res.json();
+      if (json.success && json.data) {
+        setLiveData(json.data);
+        syncSelectedVariant(json.data);
+      }
+    } catch (err) {
+      console.error('Erro ao buscar live atual:', err);
+    } finally {
+      setLoading(false);
+    }
+  }, [syncSelectedVariant]);
+
+  // Conexão SSE com reconexão automática exponencial e ressincronização ao voltar para a aba
   useEffect(() => {
-    fetch('/api/v1/live/current')
-      .then(res => res.json())
-      .then(json => {
-        if (json.success && json.data) {
-          setLiveData(json.data);
-          if (json.data.activeProduct?.variants?.length > 0) {
-            setSelectedVariantId(json.data.activeProduct.variants[0].id);
-          }
-        }
-      })
-      .catch(err => console.error('Erro ao buscar live atual:', err))
-      .finally(() => setLoading(false));
+    fetchCurrentSession();
 
-    const eventSource = new EventSource('/api/v1/live/stream');
+    let es: EventSource | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let unmounted = false;
+    let retryDelay = 2000;
 
-    eventSource.onmessage = (event) => {
-      try {
-        const data: LiveSessionData = JSON.parse(event.data);
-        setLiveData(data);
-        if (data.activeProduct && data.activeProduct.variants.length > 0) {
-          setSelectedVariantId(prev => {
-            if (prev && data.activeProduct!.variants.some(v => v.id === prev)) {
-              return prev;
-            }
-            const firstAvailable = data.activeProduct!.variants.find(v => v.isAvailable) || data.activeProduct!.variants[0];
-            return firstAvailable ? firstAvailable.id : null;
-          });
+    const connectSse = () => {
+      if (unmounted) return;
+      if (es) {
+        es.close();
+      }
+
+      es = new EventSource('/api/v1/live/stream');
+
+      es.onopen = () => {
+        if (unmounted) return;
+        setSseConnected(true);
+        retryDelay = 2000;
+      };
+
+      es.onmessage = (event) => {
+        if (unmounted) return;
+        try {
+          const data: LiveSessionData = JSON.parse(event.data);
+          setLiveData(data);
+          setSseConnected(true);
+          syncSelectedVariant(data);
+        } catch (err) {
+          console.error('Erro ao processar stream da live:', err);
         }
-      } catch (err) {
-        console.error('Erro ao processar stream da live:', err);
+      };
+
+      es.onerror = () => {
+        if (unmounted) return;
+        setSseConnected(false);
+        es?.close();
+        if (reconnectTimer) clearTimeout(reconnectTimer);
+        reconnectTimer = setTimeout(() => {
+          fetchCurrentSession();
+          connectSse();
+        }, retryDelay);
+        retryDelay = Math.min(15000, retryDelay * 1.5);
+      };
+    };
+
+    connectSse();
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        fetchCurrentSession();
       }
     };
-
-    eventSource.onerror = () => {
-      eventSource.close();
-    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
-      eventSource.close();
+      unmounted = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (es) es.close();
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, []);
+  }, [fetchCurrentSession, syncSelectedVariant]);
 
   useEffect(() => {
     if (chatScrollRef.current) {
       chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
     }
   }, [liveData?.chatMessages]);
+
+  // Envio de comandos para a YouTube IFrame Player API
+  const sendPlayerCommand = useCallback((func: string, args: unknown[] = []) => {
+    const win = iframeRef.current?.contentWindow;
+    if (!win) return;
+    win.postMessage(
+      JSON.stringify({
+        event: 'command',
+        func,
+        args,
+      }),
+      '*'
+    );
+  }, []);
+
+  // Escuta eventos do YouTube IFrame API (estado de play/pause/mute)
+  useEffect(() => {
+    const handleYoutubeMessage = (event: MessageEvent) => {
+      if (typeof event.data !== 'string') return;
+      try {
+        const data = JSON.parse(event.data);
+        if (data.event === 'onReady') {
+          setPlayerReady(true);
+        } else if (data.event === 'infoDelivery' && data.info) {
+          if (typeof data.info.playerState === 'number') {
+            // 1 = playing, 2 = paused, 3 = buffering
+            if (data.info.playerState === 1 || data.info.playerState === 3) {
+              setIsPlaying(true);
+            } else if (data.info.playerState === 2) {
+              setIsPlaying(false);
+            }
+          }
+          if (typeof data.info.muted === 'boolean') {
+            setIsMuted(data.info.muted);
+          }
+          if (typeof data.info.volume === 'number') {
+            setVolume(data.info.volume);
+          }
+        }
+      } catch {
+        // Ignora mensagens de outros scripts
+      }
+    };
+
+    window.addEventListener('message', handleYoutubeMessage);
+    return () => window.removeEventListener('message', handleYoutubeMessage);
+  }, []);
+
+  const handleIframeLoad = () => {
+    setPlayerReady(true);
+    const win = iframeRef.current?.contentWindow;
+    if (win) {
+      win.postMessage(
+        JSON.stringify({
+          event: 'listening',
+          id: 'searchy-live-player',
+          channel: 'widget',
+        }),
+        '*'
+      );
+      sendPlayerCommand('playVideo');
+    }
+  };
+
+  const handleTogglePlay = () => {
+    if (isPlaying) {
+      sendPlayerCommand('pauseVideo');
+      setIsPlaying(false);
+    } else {
+      sendPlayerCommand('playVideo');
+      setIsPlaying(true);
+    }
+  };
+
+  const handleUnmuteAndPlay = () => {
+    sendPlayerCommand('unMute');
+    sendPlayerCommand('setVolume', [volume > 0 ? volume : 100]);
+    sendPlayerCommand('playVideo');
+    setIsMuted(false);
+    setIsPlaying(true);
+    if (volume === 0) setVolume(100);
+  };
+
+  const handleToggleMute = () => {
+    if (isMuted) {
+      handleUnmuteAndPlay();
+    } else {
+      sendPlayerCommand('mute');
+      setIsMuted(true);
+    }
+  };
+
+  const handleVolumeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const nextVol = Number(e.target.value);
+    setVolume(nextVol);
+    sendPlayerCommand('setVolume', [nextVol]);
+    if (nextVol > 0 && isMuted) {
+      sendPlayerCommand('unMute');
+      setIsMuted(false);
+    } else if (nextVol === 0 && !isMuted) {
+      sendPlayerCommand('mute');
+      setIsMuted(true);
+    }
+  };
+
+  const handleSyncToLiveEdge = () => {
+    // Em lives ou vídeos, avança para a borda ao vivo e garante reprodução
+    sendPlayerCommand('seekTo', [999999, true]);
+    sendPlayerCommand('playVideo');
+    setIsPlaying(true);
+  };
+
+  // Controle de Tela Cheia (suporta Fullscreen API nativa + fallback CSS para iOS Safari)
+  useEffect(() => {
+    const onFsChange = () => {
+      const active = Boolean(document.fullscreenElement);
+      setIsFullscreen(active);
+      if (!active) setCssFullscreen(false);
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  const handleToggleFullscreen = async () => {
+    const container = playerContainerRef.current;
+    if (!container) return;
+
+    if (document.fullscreenElement) {
+      await document.exitFullscreen().catch(() => {});
+      setIsFullscreen(false);
+      setCssFullscreen(false);
+      return;
+    }
+
+    if (cssFullscreen) {
+      setCssFullscreen(false);
+      setIsFullscreen(false);
+      return;
+    }
+
+    if (container.requestFullscreen) {
+      try {
+        await container.requestFullscreen();
+        setIsFullscreen(true);
+        return;
+      } catch {
+        // Fallback CSS caso o navegador mobile bloqueie requestFullscreen em containers div
+      }
+    }
+    setCssFullscreen(true);
+    setIsFullscreen(true);
+  };
 
   const handleSendChat = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -125,10 +368,10 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
   const handleSendReaction = async (icon: string = '❤️') => {
     const id = Date.now() + Math.random();
     const left = 20 + Math.random() * 60;
-    setFloatingIcons(prev => [...prev, { id, icon, left }]);
+    setFloatingIcons((prev) => [...prev, { id, icon, left }]);
 
     setTimeout(() => {
-      setFloatingIcons(prev => prev.filter(item => item.id !== id));
+      setFloatingIcons((prev) => prev.filter((item) => item.id !== id));
     }, 2000);
 
     try {
@@ -145,7 +388,9 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
   };
 
   const activeProduct = liveData?.activeProduct;
-  const selectedVariant = activeProduct?.variants.find(v => v.id === selectedVariantId) || activeProduct?.variants[0];
+  const selectedVariant =
+    activeProduct?.variants.find((v) => v.id === selectedVariantId) ||
+    activeProduct?.variants[0];
 
   const handleAddToCartLive = () => {
     if (!activeProduct || !selectedVariant) return;
@@ -188,6 +433,11 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
   };
 
   const isLive = liveData?.status === 'LIVE';
+  const resolvedVideoId = parseYoutubeIdClient(
+    liveData?.youtubeVideoId || liveData?.youtubeUrl
+  );
+  const originParam =
+    typeof window !== 'undefined' ? encodeURIComponent(window.location.origin) : '';
 
   return (
     <div className="min-h-screen bg-zinc-950 text-white flex flex-col selection:bg-rose-500 selection:text-white">
@@ -195,7 +445,7 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
         <div className="flex items-center gap-3">
           <button
             onClick={onClose}
-            className="p-1.5 text-zinc-300 hover:text-white hover:bg-zinc-800 rounded-xs transition-colors flex items-center gap-1 text-xs font-bold uppercase tracking-wider"
+            className="p-1.5 text-zinc-300 hover:text-white hover:bg-zinc-800 rounded-xs transition-colors flex items-center gap-1 text-xs font-bold uppercase tracking-wider cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4" />
             <span className="hidden sm:inline">Voltar à Loja</span>
@@ -211,7 +461,7 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
               </span>
             ) : (
               <span className="px-2 py-0.5 bg-zinc-800 text-zinc-400 font-bold text-[10px] uppercase tracking-widest rounded-xs">
-                GRAVAÇÃO / PRÉVIA
+                {liveData?.status === 'UPCOMING' ? 'EM BREVE' : 'GRAVAÇÃO / REPLAY'}
               </span>
             )}
 
@@ -222,14 +472,35 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
         </div>
 
         <div className="flex items-center gap-2 sm:gap-3">
+          <div
+            className="hidden sm:flex items-center gap-1.5 px-2 py-1 rounded-xs text-[11px] font-mono border border-zinc-800 bg-zinc-900/80"
+            title={
+              sseConnected
+                ? 'Sincronização em tempo real ativa'
+                : 'Reconectando sincronização em tempo real...'
+            }
+          >
+            {sseConnected ? (
+              <>
+                <Wifi className="w-3 h-3 text-emerald-400" />
+                <span className="text-zinc-400">Ao Vivo Sync</span>
+              </>
+            ) : (
+              <>
+                <RefreshCw className="w-3 h-3 text-amber-400 animate-spin" />
+                <span className="text-amber-400">Reconectando...</span>
+              </>
+            )}
+          </div>
+
           <div className="flex items-center gap-1.5 bg-zinc-800/80 px-2.5 py-1 rounded-xs text-xs font-mono text-zinc-300 border border-zinc-700/60">
             <Users className="w-3.5 h-3.5 text-rose-400" />
-            <span>{liveData?.viewerCount || 148}</span>
+            <span>{liveData?.viewerCount ?? 1}</span>
           </div>
 
           <button
             onClick={handleShare}
-            className="p-1.5 text-zinc-300 hover:text-white hover:bg-zinc-800 rounded-xs transition-colors relative"
+            className="p-1.5 text-zinc-300 hover:text-white hover:bg-zinc-800 rounded-xs transition-colors relative cursor-pointer"
             title="Compartilhar Link da Live"
           >
             <Share2 className="w-4 h-4" />
@@ -242,7 +513,7 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
 
           <button
             onClick={onOpenCart}
-            className="p-1.5 text-zinc-300 hover:text-white hover:bg-zinc-800 rounded-xs transition-colors relative flex items-center gap-1"
+            className="p-1.5 text-zinc-300 hover:text-white hover:bg-zinc-800 rounded-xs transition-colors relative flex items-center gap-1 cursor-pointer"
             title="Abrir Sacola"
           >
             <ShoppingBag className="w-4 h-4" />
@@ -257,30 +528,102 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
 
       {liveData?.pinnedMessage && (
         <div className="bg-gradient-to-r from-rose-950 via-zinc-900 to-rose-950 border-b border-rose-900/50 px-4 py-1.5 text-center text-xs font-medium text-rose-200 flex items-center justify-center gap-2 shadow-xs">
-          <Sparkles className="w-3.5 h-3.5 text-amber-400 animate-spin" />
-          <span>{liveData.pinnedMessage}</span>
-          <span className="text-[11px] font-mono bg-rose-900/80 px-1.5 py-0.2 rounded-xs border border-rose-700">
-            CUPOM: LIVE20
-          </span>
+          <Sparkles className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+          <span className="truncate">{liveData.pinnedMessage}</span>
         </div>
       )}
 
       <main className="flex-1 max-w-7xl w-full mx-auto p-2 sm:p-4 lg:p-6 grid grid-cols-1 lg:grid-cols-12 gap-4 pb-12">
         <div className="lg:col-span-7 flex flex-col gap-3">
-          <div className="relative aspect-video w-full bg-black rounded-xs overflow-hidden border border-zinc-800 shadow-xl">
+          {/* Janela do Player Controlada pelo Searchy */}
+          <div
+            ref={playerContainerRef}
+            className={`relative bg-black rounded-xs overflow-hidden border border-zinc-800 shadow-xl flex flex-col justify-between select-none ${
+              cssFullscreen
+                ? 'fixed inset-0 z-50 w-screen h-screen rounded-none border-0'
+                : 'aspect-video w-full'
+            }`}
+          >
             <iframe
-              src={`https://www.youtube-nocookie.com/embed/${liveData?.youtubeVideoId || 'dQw4w9WgXcQ'}?autoplay=1&playsinline=1&rel=0&modestbranding=1&enablejsapi=1`}
+              key={resolvedVideoId}
+              ref={iframeRef}
+              onLoad={handleIframeLoad}
+              src={`https://www.youtube-nocookie.com/embed/${resolvedVideoId}?autoplay=1&mute=1&playsinline=1&controls=0&rel=0&modestbranding=1&iv_load_policy=3&disablekb=1&fs=0&enablejsapi=1&origin=${originParam}`}
               title="Transmissão ao Vivo Searchy"
-              className="w-full h-full border-0"
+              className="w-full h-full border-0 pointer-events-auto"
               allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-              allowFullScreen
             />
 
-            <div className="absolute inset-0 pointer-events-none overflow-hidden">
+            {/* Escudo Superior Permanente: Bloqueia cliques no título, avatar do canal e links superiores do YouTube */}
+            <div
+              className="absolute top-0 left-0 right-0 h-16 z-10 cursor-default"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleTogglePlay();
+              }}
+              onContextMenu={(e) => e.preventDefault()}
+            />
+
+            {/* Escudo Inferior Direito Permanente: Bloqueia clique na marca d'água "Watch on YouTube" */}
+            <div
+              className="absolute bottom-11 right-0 w-44 h-14 z-10 cursor-default"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleTogglePlay();
+              }}
+              onContextMenu={(e) => e.preventDefault()}
+            />
+
+            {/* Escudo Central Interativo: Mantém o usuário 100% dentro do Searchy e controla Play/Pause */}
+            {shieldActive && (
+              <div
+                className="absolute inset-0 bottom-11 z-10 cursor-pointer"
+                onClick={() => {
+                  if (isMuted) {
+                    handleUnmuteAndPlay();
+                  } else {
+                    handleTogglePlay();
+                  }
+                }}
+                onContextMenu={(e) => e.preventDefault()}
+                title={isPlaying ? 'Clique para pausar' : 'Clique para reproduzir'}
+              />
+            )}
+
+            {/* Botão Central para Ativar o Áudio (resolve bloqueio de autoplay com som em mobile e desktop) */}
+            {isMuted && playerReady && (
+              <div className="absolute inset-0 bottom-11 z-20 flex items-center justify-center pointer-events-none">
+                <button
+                  type="button"
+                  onClick={handleUnmuteAndPlay}
+                  className="pointer-events-auto px-4 py-2.5 bg-rose-600/95 hover:bg-rose-500 text-white text-xs sm:text-sm font-black uppercase tracking-wider rounded-xs shadow-2xl border border-rose-400/50 flex items-center gap-2 transition-transform active:scale-95 cursor-pointer animate-bounce"
+                >
+                  <Volume2 className="w-4 h-4 sm:w-5 sm:h-5" />
+                  <span>Toque para Ativar o Som da Live</span>
+                </button>
+              </div>
+            )}
+
+            {/* Indicador Central quando Pausado */}
+            {!isPlaying && !isMuted && (
+              <div className="absolute inset-0 bottom-11 z-20 flex items-center justify-center pointer-events-none bg-black/40 backdrop-blur-[1px]">
+                <button
+                  type="button"
+                  onClick={handleTogglePlay}
+                  className="pointer-events-auto px-5 py-3 bg-zinc-900/95 hover:bg-rose-600 text-white text-xs sm:text-sm font-black uppercase tracking-wider rounded-xs shadow-2xl border border-zinc-700 flex items-center gap-2 transition-all cursor-pointer"
+                >
+                  <Play className="w-4 h-4 fill-white" />
+                  <span>Continuar Assistindo</span>
+                </button>
+              </div>
+            )}
+
+            {/* Reações Flutuantes sobre o Vídeo */}
+            <div className="absolute inset-0 bottom-12 pointer-events-none overflow-hidden z-20">
               {floatingIcons.map((item) => (
                 <div
                   key={item.id}
-                  className="absolute bottom-8 text-2xl transition-all duration-1000 ease-out animate-bounce"
+                  className="absolute bottom-4 text-2xl transition-all duration-1000 ease-out animate-bounce"
                   style={{ left: `${item.left}%` }}
                 >
                   {item.icon}
@@ -288,12 +631,116 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
               ))}
             </div>
 
+            {/* Badge Superior de Oferta Ativa */}
             {activeProduct && (
-              <div className="absolute top-3 left-3 bg-black/80 backdrop-blur-md px-2.5 py-1 rounded-xs border border-rose-500/50 flex items-center gap-1.5 text-[11px] font-bold text-rose-400">
+              <div className="absolute top-3 left-3 z-20 bg-black/80 backdrop-blur-md px-2.5 py-1 rounded-xs border border-rose-500/50 flex items-center gap-1.5 text-[11px] font-bold text-rose-400 pointer-events-none">
                 <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping" />
-                <span>OFERTA ATIVA NA TELA</span>
+                <span>OFERTA ATIVA: {activeProduct.name}</span>
               </div>
             )}
+
+            {/* Barra de Controles Proprietários Searchy */}
+            <div className="relative z-30 bg-gradient-to-t from-black/95 via-zinc-950/90 to-transparent px-3 py-2 flex items-center justify-between gap-2 border-t border-zinc-800/80">
+              <div className="flex items-center gap-2 sm:gap-3">
+                <button
+                  type="button"
+                  onClick={handleTogglePlay}
+                  className="p-1.5 bg-zinc-800/90 hover:bg-rose-600 text-white rounded-xs transition-colors cursor-pointer"
+                  title={isPlaying ? 'Pausar transmissão' : 'Reproduzir transmissão'}
+                >
+                  {isPlaying ? (
+                    <Pause className="w-4 h-4" />
+                  ) : (
+                    <Play className="w-4 h-4 fill-white" />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleToggleMute}
+                  className={`px-2 py-1.5 rounded-xs text-[11px] font-bold flex items-center gap-1.5 transition-colors cursor-pointer ${
+                    isMuted
+                      ? 'bg-rose-600 hover:bg-rose-500 text-white'
+                      : 'bg-zinc-800/90 hover:bg-zinc-700 text-zinc-200'
+                  }`}
+                  title={isMuted ? 'Ativar som' : 'Silenciar'}
+                >
+                  {isMuted ? (
+                    <>
+                      <VolumeX className="w-4 h-4" />
+                      <span>Ativar Som</span>
+                    </>
+                  ) : (
+                    <>
+                      <Volume2 className="w-4 h-4 text-emerald-400" />
+                      <span className="hidden sm:inline">Som Ativo</span>
+                    </>
+                  )}
+                </button>
+
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={isMuted ? 0 : volume}
+                  onChange={handleVolumeChange}
+                  className="hidden sm:block w-20 accent-rose-500 cursor-pointer h-1 bg-zinc-700 rounded-lg"
+                  title={`Volume: ${isMuted ? 0 : volume}%`}
+                />
+
+                <button
+                  type="button"
+                  onClick={handleSyncToLiveEdge}
+                  className="px-2 py-1 bg-zinc-800/90 hover:bg-zinc-700 text-[10px] font-bold uppercase tracking-wider text-rose-400 rounded-xs border border-zinc-700 flex items-center gap-1 cursor-pointer"
+                  title="Sincronizar com o tempo real da transmissão"
+                >
+                  <Radio className="w-3 h-3 text-rose-500" />
+                  <span>Sincronizar Ao Vivo</span>
+                </button>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setShieldActive((prev) => !prev)}
+                  className={`px-2 py-1 rounded-xs text-[10px] font-mono border flex items-center gap-1 cursor-pointer transition-colors ${
+                    shieldActive
+                      ? 'bg-zinc-900/90 border-zinc-700 text-emerald-400'
+                      : 'bg-amber-950/80 border-amber-700 text-amber-300'
+                  }`}
+                  title={
+                    shieldActive
+                      ? 'Proteção ativa: cliques no vídeo não abrem o YouTube. Clique se precisar liberar toque nativo no player.'
+                      : 'Toque nativo liberado no centro do player.'
+                  }
+                >
+                  {shieldActive ? (
+                    <>
+                      <Lock className="w-3 h-3" />
+                      <span className="hidden md:inline">Player Blindado</span>
+                    </>
+                  ) : (
+                    <>
+                      <Unlock className="w-3 h-3" />
+                      <span className="hidden md:inline">Toque Nativo</span>
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleToggleFullscreen}
+                  className="p-1.5 bg-zinc-800/90 hover:bg-zinc-700 text-zinc-200 rounded-xs transition-colors cursor-pointer"
+                  title={isFullscreen ? 'Sair da Tela Cheia' : 'Expandir para Tela Cheia'}
+                >
+                  {isFullscreen ? (
+                    <Minimize2 className="w-4 h-4" />
+                  ) : (
+                    <Maximize2 className="w-4 h-4" />
+                  )}
+                </button>
+              </div>
+            </div>
           </div>
 
           <div className="bg-zinc-900 border border-zinc-800 p-2.5 rounded-xs flex items-center justify-between">
@@ -301,28 +748,28 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
               <span className="text-xs text-zinc-400 hidden sm:inline">Reações da Live:</span>
               <button
                 onClick={() => handleSendReaction('❤️')}
-                className="p-1.5 sm:px-3 sm:py-1 bg-zinc-800 hover:bg-zinc-700 text-rose-400 rounded-xs text-xs font-bold flex items-center gap-1 transition-transform active:scale-90"
+                className="p-1.5 sm:px-3 sm:py-1 bg-zinc-800 hover:bg-zinc-700 text-rose-400 rounded-xs text-xs font-bold flex items-center gap-1 transition-transform active:scale-90 cursor-pointer"
               >
                 <Heart className="w-4 h-4 fill-rose-500" />
                 <span className="hidden sm:inline">Amei</span>
               </button>
               <button
                 onClick={() => handleSendReaction('🔥')}
-                className="p-1.5 sm:px-3 sm:py-1 bg-zinc-800 hover:bg-zinc-700 text-amber-400 rounded-xs text-xs font-bold flex items-center gap-1 transition-transform active:scale-90"
+                className="p-1.5 sm:px-3 sm:py-1 bg-zinc-800 hover:bg-zinc-700 text-amber-400 rounded-xs text-xs font-bold flex items-center gap-1 transition-transform active:scale-90 cursor-pointer"
               >
                 <Flame className="w-4 h-4 fill-amber-500" />
                 <span className="hidden sm:inline">Fogo</span>
               </button>
               <button
                 onClick={() => handleSendReaction('👗')}
-                className="p-1.5 sm:px-3 sm:py-1 bg-zinc-800 hover:bg-zinc-700 text-purple-400 rounded-xs text-xs font-bold flex items-center gap-1 transition-transform active:scale-90"
+                className="p-1.5 sm:px-3 sm:py-1 bg-zinc-800 hover:bg-zinc-700 text-purple-400 rounded-xs text-xs font-bold flex items-center gap-1 transition-transform active:scale-90 cursor-pointer"
               >
                 <span>👗</span>
                 <span className="hidden sm:inline">Quero</span>
               </button>
               <button
                 onClick={() => handleSendReaction('👏')}
-                className="p-1.5 sm:px-3 sm:py-1 bg-zinc-800 hover:bg-zinc-700 text-emerald-400 rounded-xs text-xs font-bold flex items-center gap-1 transition-transform active:scale-90"
+                className="p-1.5 sm:px-3 sm:py-1 bg-zinc-800 hover:bg-zinc-700 text-emerald-400 rounded-xs text-xs font-bold flex items-center gap-1 transition-transform active:scale-90 cursor-pointer"
               >
                 <span>👏</span>
                 <span className="hidden sm:inline">Perfeito</span>
@@ -331,7 +778,7 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
 
             <div className="flex items-center gap-1.5 text-xs text-zinc-400 font-mono">
               <Heart className="w-3.5 h-3.5 text-rose-500 fill-rose-500" />
-              <span>{liveData?.likeCount || 842} curtidas</span>
+              <span>{liveData?.likeCount ?? 0} curtidas</span>
             </div>
           </div>
 
@@ -340,7 +787,8 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
               {liveData?.title || 'Live Commerce Exclusiva Searchy'}
             </h2>
             <p className="text-zinc-400 leading-relaxed">
-              {liveData?.description || 'Apresentação autoral by Edson Grubert com tecidos premium em linho e alfaiataria. Compras realizadas durante a transmissão contam com cupom de desconto exclusivo e frete grátis nacional.'}
+              {liveData?.description ||
+                'Apresentação autoral by Edson Grubert com tecidos premium em linho e alfaiataria. Compras realizadas durante a transmissão contam com condições especiais em tempo real.'}
             </p>
           </div>
         </div>
@@ -405,7 +853,7 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
 
                   <button
                     onClick={() => onOpenProduct(activeProduct.slug)}
-                    className="text-[11px] text-zinc-400 hover:text-zinc-200 underline mt-1 flex items-center gap-1"
+                    className="text-[11px] text-zinc-400 hover:text-zinc-200 underline mt-1 flex items-center gap-1 cursor-pointer"
                   >
                     <span>Ver fotos e tabela de medidas</span>
                     <ChevronRight className="w-3 h-3" />
@@ -419,7 +867,10 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
                     <span className="text-zinc-300 font-medium">Selecione seu Tamanho:</span>
                     {selectedVariant && (
                       <span className="text-zinc-400 text-[11px] font-mono">
-                        Estoque: <strong className="text-emerald-400">{selectedVariant.availableStock} un.</strong>
+                        Estoque:{' '}
+                        <strong className="text-emerald-400">
+                          {selectedVariant.availableStock} un.
+                        </strong>
                       </span>
                     )}
                   </div>
@@ -429,7 +880,7 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
                         key={v.id}
                         onClick={() => setSelectedVariantId(v.id)}
                         disabled={!v.isAvailable}
-                        className={`px-3 py-1.5 text-xs font-bold rounded-xs border transition-all ${
+                        className={`px-3 py-1.5 text-xs font-bold rounded-xs border transition-all cursor-pointer ${
                           selectedVariantId === v.id
                             ? 'bg-rose-600 border-rose-500 text-white shadow-md'
                             : v.isAvailable
@@ -447,7 +898,7 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
               <div className="mt-4 grid grid-cols-2 gap-2">
                 <button
                   onClick={handleAddToCartLive}
-                  className="py-2.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-100 border border-zinc-700 text-xs font-bold uppercase tracking-wider rounded-xs transition-colors flex items-center justify-center gap-1.5"
+                  className="py-2.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-100 border border-zinc-700 text-xs font-bold uppercase tracking-wider rounded-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   {addedSuccess ? (
                     <>
@@ -464,7 +915,7 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
 
                 <button
                   onClick={handleBuyNowLive}
-                  className="py-2.5 bg-rose-600 hover:bg-rose-500 text-white text-xs font-black uppercase tracking-wider rounded-xs transition-all flex items-center justify-center gap-1.5 shadow-lg shadow-rose-900/30"
+                  className="py-2.5 bg-rose-600 hover:bg-rose-500 text-white text-xs font-black uppercase tracking-wider rounded-xs transition-all flex items-center justify-center gap-1.5 shadow-lg shadow-rose-900/30 cursor-pointer"
                 >
                   <Zap className="w-4 h-4 fill-white" />
                   <span>Comprar Agora</span>
@@ -473,13 +924,15 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
 
               <div className="mt-2.5 flex items-center justify-center gap-2 text-[10px] text-zinc-400">
                 <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-                <span>Compra protegida • Frete grátis para compras na live</span>
+                <span>Compra protegida • Estoque sincronizado em tempo real</span>
               </div>
             </div>
           ) : (
             <div className="bg-zinc-900/80 border border-zinc-800 p-6 text-center rounded-xs text-zinc-400">
               <Tv className="w-10 h-10 mx-auto mb-2 text-zinc-600 animate-pulse" />
-              <p className="text-xs font-bold text-zinc-200">Aguardando próximo produto no ar...</p>
+              <p className="text-xs font-bold text-zinc-200">
+                Aguardando próximo produto no ar...
+              </p>
               <p className="text-[11px] text-zinc-500 mt-1">
                 A apresentadora exibirá as peças e ofertas relâmpago a qualquer momento!
               </p>
@@ -489,10 +942,16 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
           <div className="bg-zinc-900 border border-zinc-800 rounded-xs flex flex-col h-72 sm:h-80 shadow-md">
             <div className="p-2.5 bg-zinc-800/80 border-b border-zinc-700/60 flex items-center justify-between text-xs">
               <div className="flex items-center gap-1.5 font-bold text-zinc-200">
-                <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    sseConnected ? 'bg-emerald-500' : 'bg-amber-500 animate-pulse'
+                  }`}
+                />
                 <span>Chat com a Apresentadora</span>
               </div>
-              <span className="text-[10px] font-mono text-zinc-400">Tempo Real</span>
+              <span className="text-[10px] font-mono text-zinc-400">
+                {sseConnected ? 'Tempo Real' : 'Reconectando...'}
+              </span>
             </div>
 
             <div
@@ -508,16 +967,21 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
                           APRESENTADORA
                         </span>
                       ) : null}
-                      <span className={`font-bold text-[11px] ${msg.isHost ? 'text-rose-300' : 'text-zinc-300'}`}>
+                      <span
+                        className={`font-bold text-[11px] ${
+                          msg.isHost ? 'text-rose-300' : 'text-zinc-300'
+                        }`}
+                      >
                         {msg.userName}
                       </span>
                       <span className="text-[10px] font-mono text-zinc-500">
-                        {new Date(msg.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                        {new Date(msg.createdAt).toLocaleTimeString([], {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
                       </span>
                     </div>
-                    <p className="text-zinc-300 text-xs pl-0.5 leading-snug">
-                      {msg.message}
-                    </p>
+                    <p className="text-zinc-300 text-xs pl-0.5 leading-snug">{msg.message}</p>
                   </div>
                 ))
               ) : (
@@ -527,7 +991,10 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
               )}
             </div>
 
-            <form onSubmit={handleSendChat} className="p-2 bg-zinc-950/80 border-t border-zinc-800 space-y-1.5">
+            <form
+              onSubmit={handleSendChat}
+              className="p-2 bg-zinc-950/80 border-t border-zinc-800 space-y-1.5"
+            >
               {!userName && (
                 <input
                   type="text"
@@ -548,7 +1015,7 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
                 <button
                   type="submit"
                   disabled={isSendingChat || !chatMessage.trim()}
-                  className="px-3.5 py-1.5 bg-rose-600 hover:bg-rose-500 text-white rounded-xs text-xs font-bold transition-colors disabled:opacity-50 flex items-center gap-1"
+                  className="px-3.5 py-1.5 bg-rose-600 hover:bg-rose-500 text-white rounded-xs text-xs font-bold transition-colors disabled:opacity-50 flex items-center gap-1 cursor-pointer"
                 >
                   <Send className="w-3.5 h-3.5" />
                   <span className="hidden sm:inline">Enviar</span>

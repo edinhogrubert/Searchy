@@ -319,6 +319,38 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onClose, onStore
     }
   };
 
+  const handleDeleteLiveChatMessage = async (msgId: string) => {
+    try {
+      const res = await authFetch(`/api/v1/admin/live/chat/${encodeURIComponent(msgId)}`, {
+        method: 'DELETE',
+      }).then((r) => r.json());
+      if (res.success) {
+        setLiveSession(res.data);
+        showNotification('Mensagem removida do chat da live.');
+      } else {
+        showNotification(res.error?.message || 'Erro ao remover mensagem.', 'error');
+      }
+    } catch {
+      showNotification('Erro ao remover mensagem do chat.', 'error');
+    }
+  };
+
+  const handleResetLiveDemoData = async () => {
+    try {
+      const res = await authFetch('/api/v1/admin/live/reset-demo', {
+        method: 'POST',
+      }).then((r) => r.json());
+      if (res.success) {
+        setLiveSession(res.data);
+        showNotification('Chat de demonstração limpo e contadores sincronizados para a live real!');
+      } else {
+        showNotification(res.error?.message || 'Erro ao limpar dados de teste.', 'error');
+      }
+    } catch {
+      showNotification('Erro ao limpar dados de teste da live.', 'error');
+    }
+  };
+
   useEffect(() => {
     if (user && isStaff) {
       if (user.role === 'OPERATOR') {
@@ -3419,17 +3451,39 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onClose, onStore
 
                 <div>
                   <label className="block text-xs font-bold text-zinc-700 mb-1">
-                    Link ou ID do Vídeo do YouTube (Vídeo Não Listado / Live):
+                    Link ou ID do Vídeo do YouTube (OBS / Live Não Listada / Vídeo):
                   </label>
                   <input
                     type="text"
                     value={liveSession?.youtubeUrl || ''}
-                    onChange={(e) => setLiveSession({ ...liveSession, youtubeUrl: e.target.value })}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      const clean = raw.trim();
+                      let parsedId = clean;
+                      const match =
+                        clean.match(
+                          /(?:youtube\.com\/live\/|youtube\.com\/shorts\/|youtube\.com\/embed\/|youtube-nocookie\.com\/embed\/|youtu\.be\/|studio\.youtube\.com\/video\/)([a-zA-Z0-9_-]{11})/
+                        ) ||
+                        clean.match(/[?&]v=([a-zA-Z0-9_-]{11})/) ||
+                        clean.match(/(?:\/v\/|\/u\/\w\/)([a-zA-Z0-9_-]{11})/);
+                      if (match && match[1]) {
+                        parsedId = match[1];
+                      }
+                      setLiveSession({
+                        ...liveSession,
+                        youtubeUrl: raw,
+                        youtubeVideoId: parsedId || liveSession?.youtubeVideoId,
+                      });
+                    }}
                     className="w-full px-3 py-2 text-xs border border-zinc-300 rounded-xs focus:outline-none focus:border-zinc-900 font-mono"
-                    placeholder="Ex: https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+                    placeholder="Ex: https://youtube.com/live/SEU_ID ou https://www.youtube.com/watch?v=SEU_ID"
                   />
                   <span className="text-[11px] text-zinc-500 mt-1 block">
-                    ID atual: <strong className="font-mono text-zinc-800">{liveSession?.youtubeVideoId || 'dQw4w9WgXcQ'}</strong>
+                    ID detectado para o player:{' '}
+                    <strong className="font-mono text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded-xs border border-emerald-200">
+                      {liveSession?.youtubeVideoId || 'dQw4w9WgXcQ'}
+                    </strong>{' '}
+                    (aceita links `youtube.com/live/...`, `watch?v=...`, `youtu.be/...` ou ID de 11 caracteres)
                   </span>
                 </div>
 
@@ -3559,10 +3613,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onClose, onStore
                 </div>
 
                 <div className="bg-white border border-zinc-200 p-4 rounded-xs shadow-xs space-y-3">
-                  <h3 className="text-xs uppercase tracking-wider font-bold text-zinc-900 flex items-center gap-2">
-                    <Send className="w-4 h-4 text-rose-600" />
-                    Enviar Mensagem Oficial no Chat da Live
-                  </h3>
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-xs uppercase tracking-wider font-bold text-zinc-900 flex items-center gap-2">
+                      <Send className="w-4 h-4 text-rose-600" />
+                      Chat Ao Vivo & Moderação (Apresentadora)
+                    </h3>
+
+                    <button
+                      type="button"
+                      onClick={handleResetLiveDemoData}
+                      className="px-2.5 py-1 bg-zinc-100 hover:bg-amber-50 text-zinc-700 hover:text-amber-800 border border-zinc-200 hover:border-amber-300 text-[11px] font-bold rounded-xs transition-colors cursor-pointer"
+                      title="Remove mensagens de exemplo/antigas e zera curtidas para iniciar uma transmissão limpa"
+                    >
+                      Limpar Chat / Dados de Teste
+                    </button>
+                  </div>
 
                   <form onSubmit={handleSendHostChatMessage} className="flex gap-2">
                     <input
@@ -3580,6 +3645,43 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onClose, onStore
                       <span>Enviar</span>
                     </button>
                   </form>
+
+                  <div className="border border-zinc-200 rounded-xs bg-zinc-50 max-h-44 overflow-y-auto divide-y divide-zinc-200/70">
+                    {liveSession?.chatMessages && liveSession.chatMessages.length > 0 ? (
+                      liveSession.chatMessages.map((msg: any) => (
+                        <div
+                          key={msg.id}
+                          className="px-3 py-2 flex items-center justify-between gap-2 text-xs hover:bg-white transition-colors"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              {msg.isHost && (
+                                <span className="px-1.5 py-0.2 bg-rose-600 text-white text-[9px] font-black uppercase rounded-xs">
+                                  HOST
+                                </span>
+                              )}
+                              <span className="font-bold text-zinc-900 truncate">
+                                {msg.userName}
+                              </span>
+                            </div>
+                            <p className="text-zinc-600 truncate">{msg.message}</p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteLiveChatMessage(msg.id)}
+                            className="p-1 text-zinc-400 hover:text-red-600 hover:bg-red-50 rounded-xs transition-colors cursor-pointer shrink-0"
+                            title="Excluir mensagem do chat"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ))
+                    ) : (
+                      <div className="py-4 text-center text-[11px] text-zinc-400">
+                        Chat limpo — nenhuma mensagem no momento.
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
             </div>
