@@ -1,0 +1,6 @@
+{
+  "name": "Audácia, by Graziela Fortes",
+  "description": "Loja autoral de moda D2C Audácia, por Graziela Fortes. Peças exclusivas, alfaiataria premium e caimento impecável.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,1271 @@
+import crypto from 'crypto';
+import { count, eq } from 'drizzle-orm';
+import { db, ensureDatabaseReady } from './index.ts';
+import {
+  users,
+  categories,
+  products,
+  productVariants,
+  productImages,
+  inventory,
+  inventoryMovements,
+  mediaAssets,
+  editorialPosts,
+  coupons,
+  orders,
+  orderItems,
+  payments,
+  reviews,
+  auditLogs,
+  storeSettings,
+  liveSessions,
+  liveChatMessages,
+  siteLayouts,
+  layoutVersions,
+  StoreSettingsConfig,
+} from './schema.ts';
+import { createDefaultStudioLayout } from '../shared/domain/studio.ts';
+
+declare global {
+  var __searchySeedPromise: Promise<void> | undefined;
+}
+
+export async function seedDatabaseIfEmpty(): Promise<void> {
+  if (!globalThis.__searchySeedPromise) {
+    globalThis.__searchySeedPromise = runSeed().catch((err) => {
+      globalThis.__searchySeedPromise = undefined;
+      throw err;
+    });
+  }
+  await globalThis.__searchySeedPromise;
+}
+
+function replaceBrandText(input: string): string {
+  return input
+    .replace(/SEARCHY BY GRAZIELA FORTES/g, 'SEARCHY BY EDSON GRUBERT')
+    .replace(/BY GRAZIELA FORTES/g, 'BY EDSON GRUBERT')
+    .replace(/Audácia/g, 'Searchy')
+    .replace(/Audacia/g, 'Searchy')
+    .replace(/audácia/gi, 'Searchy')
+    .replace(/por Graziela Fortes/gi, 'by Edson Grubert')
+    .replace(/com Graziela Fortes/gi, 'by Edson Grubert')
+    .replace(/by Graziela Fortes/gi, 'by Edson Grubert')
+    .replace(/Graziela Fortes/g, 'Edson Grubert')
+    .replace(/contato@searchyfortes\.com\.br/gi, 'contato@searchygrubert.com.br')
+    .replace(/@searchy\.grazielafortes/gi, '@searchy.edsongrubert');
+}
+
+async function ensureBrandAndStudioSynced(): Promise<void> {
+  const existingLayouts = await db.select({ total: count() }).from(siteLayouts);
+  if ((existingLayouts[0]?.total || 0) === 0) {
+    const now = new Date();
+    const defaultLayout = createDefaultStudioLayout();
+    const versionId = 'ver-seed-1';
+    await db.transaction(async (tx) => {
+      await tx
+        .insert(layoutVersions)
+        .values({
+          id: versionId,
+          pageSlug: 'home',
+          versionNumber: 1,
+          label: 'v1 • Editorial Marfim (Original)',
+          summary: 'Layout boutique inicial Searchy, by Edson Grubert',
+          state: defaultLayout,
+          createdBy: 'SYSTEM_SEED',
+          createdAt: now,
+        })
+        .onConflictDoNothing();
+
+      await tx
+        .insert(siteLayouts)
+        .values({
+          id: 'layout-home',
+          pageSlug: 'home',
+          draftState: defaultLayout,
+          publishedState: defaultLayout,
+          publishedVersionId: versionId,
+          updatedBy: 'SYSTEM_SEED',
+          updatedAt: now,
+        })
+        .onConflictDoNothing();
+    });
+  }
+
+  // Sincronização idempotente de referências de marca já gravadas no PGlite em disco
+  const [settingsRow] = await db
+    .select()
+    .from(storeSettings)
+    .where(eq(storeSettings.id, 'settings-main'))
+    .limit(1);
+
+  if (settingsRow) {
+    const serialized = JSON.stringify(settingsRow.config);
+    if (/graziela|fortes|aud[aá]cia/i.test(serialized)) {
+      const updatedConfig = JSON.parse(replaceBrandText(serialized)) as StoreSettingsConfig;
+      await db
+        .update(storeSettings)
+        .set({ config: updatedConfig, updatedAt: new Date() })
+        .where(eq(storeSettings.id, 'settings-main'));
+    }
+  }
+
+  const [liveRow] = await db
+    .select()
+    .from(liveSessions)
+    .where(eq(liveSessions.id, 'live-main-1'))
+    .limit(1);
+  if (liveRow && /graziela|aud[aá]cia/i.test(`${liveRow.title} ${liveRow.description}`)) {
+    await db
+      .update(liveSessions)
+      .set({
+        title: replaceBrandText(liveRow.title),
+        description: replaceBrandText(liveRow.description),
+        updatedAt: new Date(),
+      })
+      .where(eq(liveSessions.id, 'live-main-1'));
+  }
+
+  const chatRows = await db.select().from(liveChatMessages);
+  for (const row of chatRows) {
+    if (/graziela|aud[aá]cia/i.test(`${row.userName} ${row.message}`)) {
+      await db
+        .update(liveChatMessages)
+        .set({
+          userName: replaceBrandText(row.userName),
+          message: replaceBrandText(row.message),
+        })
+        .where(eq(liveChatMessages.id, row.id));
+    }
+  }
+
+  const payRows = await db.select().from(payments);
+  for (const row of payRows) {
+    const code = row.pixCode || '';
+    const qr = row.pixQrCode || '';
+    if (/graziela/i.test(`${code} ${qr}`)) {
+      await db
+        .update(payments)
+        .set({
+          pixCode: code ? replaceBrandText(code) : row.pixCode,
+          pixQrCode: qr ? replaceBrandText(qr) : row.pixQrCode,
+        })
+        .where(eq(payments.id, row.id));
+    }
+  }
+  const existingMedia = await db.select({ total: count() }).from(mediaAssets);
+  if ((existingMedia[0]?.total || 0) === 0) {
+    const now = new Date();
+    const seedMediaList = [
+      {
+        id: 'med-banner-1',
+        title: 'Editorial Nova Coleção Marfim',
+        url: 'https://images.unsplash.com/photo-1490481651871-ab68de25d43d?auto=format&fit=crop&w=1200&q=85',
+        folder: 'Banners' as const,
+        tags: ['hero', 'editorial', 'linho'],
+        altText: 'Coleção autoral Searchy em linho e alfaiataria',
+        sourceCredits: 'Editorial Searchy Atelier',
+      },
+      {
+        id: 'med-look-1',
+        title: 'Lookbook Alfaiataria & Linho Puro',
+        url: 'https://images.unsplash.com/photo-1515886657613-9f3515b0c78f?auto=format&fit=crop&w=1000&q=85',
+        folder: 'Lookbook' as const,
+        tags: ['lookbook', 'macacao', 'tendencia'],
+        altText: 'Modelo vestindo produção autoral Searchy em estúdio',
+        sourceCredits: 'Editorial Searchy · by Edson Grubert',
+      },
+      {
+        id: 'med-look-2',
+        title: 'Minimalismo Urbano Trench Sarjado',
+        url: 'https://images.unsplash.com/photo-1544441893-675973e31985?auto=format&fit=crop&w=1000&q=85',
+        folder: 'Lookbook' as const,
+        tags: ['trench', 'lookbook', 'inverno'],
+        altText: 'Trench coat sarjado em composição urbana',
+        sourceCredits: 'Editorial Searchy · by Edson Grubert',
+      },
+      {
+        id: 'med-look-3',
+        title: 'Seda Pura & Wide Leg Cru',
+        url: 'https://images.unsplash.com/photo-1564257631407-4deb1f99d992?auto=format&fit=crop&w=1000&q=85',
+        folder: 'Lookbook' as const,
+        tags: ['seda', 'camisa', 'essenciais'],
+        altText: 'Camisa de seda pura combinada com alfaiataria clara',
+        sourceCredits: 'Editorial Searchy · by Edson Grubert',
+      },
+      {
+        id: 'med-alf-1',
+        title: 'Blazer Estruturado Linho Misto',
+        url: 'https://images.unsplash.com/photo-1539109136881-3be0616acf4b?auto=format&fit=crop&w=1000&q=85',
+        folder: 'Alfaiataria' as const,
+        tags: ['blazer', 'alfaiataria', 'camel'],
+        altText: 'Blazer estruturado em linho misto bege camel',
+        sourceCredits: 'Acervo Catálogo Searchy',
+      },
+      {
+        id: 'med-alf-2',
+        title: 'Calça Wide Leg Pregas Duplas',
+        url: 'https://images.unsplash.com/photo-1509631179647-0177331693ae?auto=format&fit=crop&w=1000&q=85',
+        folder: 'Alfaiataria' as const,
+        tags: ['calca', 'wide-leg', 'alfaiataria'],
+        altText: 'Calça wide leg de alfaiataria em movimento',
+        sourceCredits: 'Acervo Catálogo Searchy',
+      },
+      {
+        id: 'med-tec-1',
+        title: 'Vestido Midi Linho Europeu',
+        url: 'https://images.unsplash.com/photo-1572804013309-59a88b7e92f1?auto=format&fit=crop&w=1000&q=85',
+        folder: 'Tecidos' as const,
+        tags: ['vestido', 'linho-puro', 'verao'],
+        altText: 'Vestido midi em linho puro com textura natural',
+        sourceCredits: 'Acervo Catálogo Searchy',
+      },
+      {
+        id: 'med-tec-2',
+        title: 'Saia Midi Evasê Linho Cru',
+        url: 'https://images.unsplash.com/photo-1583496661160-fb5886a0aaaa?auto=format&fit=crop&w=1000&q=85',
+        folder: 'Tecidos' as const,
+        tags: ['saia', 'linho', 'botoes'],
+        altText: 'Saia midi evasê com botões tartaruga',
+        sourceCredits: 'Acervo Catálogo Searchy',
+      },
+    ];
+
+    await db
+      .insert(mediaAssets)
+      .values(
+        seedMediaList.map((m) => ({
+          id: m.id,
+          title: m.title,
+          url: m.url,
+          mimeType: 'image/jpeg',
+          sizeBytes: 245000,
+          sha256Hash: crypto.createHash('sha256').update(m.url).digest('hex'),
+          folder: m.folder,
+          tags: m.tags,
+          altText: m.altText,
+          focalPoint: { x: 50, y: 35 },
+          sourceCredits: m.sourceCredits,
+          createdBy: 'SYSTEM_SEED',
+          createdAt: now,
+        }))
+      )
+      .onConflictDoNothing();
+  }
+
+  const existingLookbook = await db.select({ total: count() }).from(editorialPosts);
+  if ((existingLookbook[0]?.total || 0) === 0) {
+    const now = new Date();
+    const daysAgo = (d: number) => new Date(now.getTime() - d * 86400000);
+
+    await db
+      .insert(editorialPosts)
+      .values([
+        {
+          id: 'look-1',
+          title: 'Composição Alfaiataria & Linho Puro',
+          slug: 'composicao-alfaiataria-linho-puro',
+          subtitle: 'O equilíbrio definitivo entre estrutura e fluidez para compor produções atemporais.',
+          collectionTag: 'Tendência 2026',
+          coverImageUrl: 'https://images.unsplash.com/photo-1515886657613-9f3515b0c78f?auto=format&fit=crop&w=1000&q=85',
+          videoUrl: '',
+          status: 'PUBLISHED',
+          scheduledFor: null,
+          publishedAt: daysAgo(5),
+          hotspots: [
+            { id: 'hs-1', productId: 'prod-8', xPercent: 48, yPercent: 44, label: 'Macacão Pantalona' },
+            { id: 'hs-2', productId: 'prod-4', xPercent: 62, yPercent: 28, label: 'Blazer Linho Misto' },
+          ],
+          createdBy: 'SYSTEM_SEED',
+          createdAt: daysAgo(5),
+          updatedAt: daysAgo(5),
+        },
+        {
+          id: 'look-2',
+          title: 'Minimalismo Urbano com Trench Sarjado',
+          slug: 'minimalismo-urbano-trench-sarjado',
+          subtitle: 'Tons neutros em areia e marfim com caimento alongado e acabamento impecável.',
+          collectionTag: 'Searchy by Edson Grubert',
+          coverImageUrl: 'https://images.unsplash.com/photo-1544441893-675973e31985?auto=format&fit=crop&w=1000&q=85',
+          videoUrl: '',
+          status: 'PUBLISHED',
+          scheduledFor: null,
+          publishedAt: daysAgo(3),
+          hotspots: [
+            { id: 'hs-3', productId: 'prod-5', xPercent: 52, yPercent: 38, label: 'Trench Coat Sarjado' },
+            { id: 'hs-4', productId: 'prod-3', xPercent: 46, yPercent: 72, label: 'Calça Wide Leg' },
+          ],
+          createdBy: 'SYSTEM_SEED',
+          createdAt: daysAgo(3),
+          updatedAt: daysAgo(3),
+        },
+        {
+          id: 'look-3',
+          title: 'Camisa Seda Pura & Linho Natural',
+          slug: 'camisa-seda-pura-linho-natural',
+          subtitle: 'Texturas nobres para transitar com naturalidade do dia para encontros noturnos.',
+          collectionTag: 'Essenciais',
+          coverImageUrl: 'https://images.unsplash.com/photo-1564257631407-4deb1f99d992?auto=format&fit=crop&w=1000&q=85',
+          videoUrl: '',
+          status: 'PUBLISHED',
+          scheduledFor: null,
+          publishedAt: daysAgo(1),
+          hotspots: [
+            { id: 'hs-5', productId: 'prod-6', xPercent: 50, yPercent: 36, label: 'Camisa Seda Pura' },
+            { id: 'hs-6', productId: 'prod-7', xPercent: 54, yPercent: 70, label: 'Saia Midi Evasê' },
+          ],
+          createdBy: 'SYSTEM_SEED',
+          createdAt: daysAgo(1),
+          updatedAt: daysAgo(1),
+        },
+      ])
+      .onConflictDoNothing();
+  }
+
+  const existingMovements = await db.select({ total: count() }).from(inventoryMovements);
+  if ((existingMovements[0]?.total || 0) === 0) {
+    const sampleVariants = await db.select().from(productVariants).limit(5);
+    const sampleInv = await db.select().from(inventory);
+    const now = new Date();
+    const movementsToInsert = sampleVariants.map((variant, idx) => {
+      const invRow = sampleInv.find((i) => i.variantId === variant.id);
+      const qty = invRow?.totalQuantity ?? 10;
+      return {
+        id: `mov-seed-${idx + 1}`,
+        variantId: variant.id,
+        productId: variant.productId,
+        type: 'ENTRY' as const,
+        quantityDelta: qty,
+        previousTotal: 0,
+        newTotal: qty,
+        reason: 'Carga inicial de estoque do catálogo Searchy',
+        actorId: 'SYSTEM_SEED',
+        createdAt: new Date(now.getTime() - (5 - idx) * 3600000),
+      };
+    });
+    if (movementsToInsert.length > 0) {
+      await db.insert(inventoryMovements).values(movementsToInsert).onConflictDoNothing();
+    }
+  }
+}
+
+async function runSeed(): Promise<void> {
+  await ensureDatabaseReady();
+
+  const existingCats = await db.select({ total: count() }).from(categories);
+  if ((existingCats[0]?.total || 0) > 0) {
+    await ensureBrandAndStudioSynced();
+    return;
+  }
+
+  const now = new Date();
+  const daysAgo = (d: number) => new Date(now.getTime() - d * 86400000);
+  const daysAhead = (d: number) => new Date(now.getTime() + d * 86400000);
+  const minsAgo = (m: number) => new Date(now.getTime() - m * 60000);
+
+  const initialStoreConfig: StoreSettingsConfig = {
+    storeName: 'SEARCHY',
+    storeSubtitle: 'by Edson Grubert',
+    storeTagline: 'Design autoral by Edson Grubert em Linho, Alfaiataria & Seda',
+    announcementBar: {
+      enabled: true,
+      badgeText: '1ª COMPRA:',
+      messageText: 'Cupom PRIMEIRACOMPRA (R$ 40 OFF)',
+      secondaryText: 'Frete Grátis acima de R$ 299',
+    },
+    contact: {
+      whatsapp: '+55 (11) 98765-4321',
+      email: 'contato@searchygrubert.com.br',
+      instagram: '@searchy.edsongrubert',
+      address: 'Jardins, São Paulo - SP',
+      cnpj: '48.912.345/0001-88',
+    },
+    freeShippingThresholdCents: 29900,
+    heroBanners: [
+      {
+        id: 'banner-1',
+        title: 'Searchy • Nova Coleção',
+        subtitle: 'Design autoral by Edson Grubert em Linho, Alfaiataria & Seda',
+        tag: 'BY EDSON GRUBERT',
+        img: 'https://images.unsplash.com/photo-1490481651871-ab68de25d43d?auto=format&fit=crop&w=1200&q=85',
+        linkCategory: 'vestidos-macacoes',
+        isActive: true,
+      },
+      {
+        id: 'banner-2',
+        title: 'Alta Alfaiataria Brasileira',
+        subtitle: 'Modelagem sofisticada e tecidos nobres com caimento impecável',
+        tag: 'CUPOM PRIMEIRACOMPRA',
+        img: 'https://images.unsplash.com/photo-1515886657613-9f3515b0c78f?auto=format&fit=crop&w=1200&q=85',
+        linkCategory: 'calcas-alfaiataria',
+        isActive: true,
+      },
+      {
+        id: 'banner-3',
+        title: 'Elegância Minimalista',
+        subtitle: 'Cortes atemporais e tecidos naturais para mulheres autênticas',
+        tag: 'EDIÇÃO LIMITADA',
+        img: 'https://images.unsplash.com/photo-1539109136881-3be0616acf4b?auto=format&fit=crop&w=1200&q=85',
+        linkCategory: 'casacos-blazers',
+        isActive: true,
+      },
+    ],
+  };
+
+  await db.transaction(async (tx) => {
+    await tx
+      .insert(storeSettings)
+      .values({
+        id: 'settings-main',
+        config: initialStoreConfig,
+        updatedAt: now,
+      })
+      .onConflictDoNothing();
+
+    await tx
+      .insert(liveSessions)
+      .values({
+        id: 'live-main-1',
+        title: 'Live Especial • Coleção Searchy em Linho & Alfaiataria',
+        description:
+          'Apresentação exclusiva by Edson Grubert. Descontos relâmpago ao vivo com frete grátis!',
+        youtubeVideoId: 'dQw4w9WgXcQ',
+        youtubeUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+        status: 'LIVE',
+        activeProductId: 'prod-1',
+        activeVariantId: 'var-prod-1-1',
+        flashDiscountPercent: 20,
+        pinnedMessage: 'OFERTA NO AR: Use o cupom LIVE20 para 20% OFF extra + Frete Grátis!',
+        viewerCount: 148,
+        likeCount: 842,
+        highlightedAt: now,
+        startedAt: minsAgo(25),
+        updatedAt: now,
+      })
+      .onConflictDoNothing();
+
+    await tx
+      .insert(liveChatMessages)
+      .values([
+        {
+          id: 'msg-1',
+          sessionId: 'live-main-1',
+          userName: 'Edson Grubert',
+          message:
+            'Bem-vindas à nossa Live Commerce exclusiva! Esse vestido em linho veste do 36 ao 44 com caimento perfeito!',
+          isHost: true,
+          createdAt: minsAgo(10),
+        },
+        {
+          id: 'msg-2',
+          sessionId: 'live-main-1',
+          userName: 'Mariana Silva',
+          message:
+            'O caimento desse linho cru é maravilhoso! Qual tamanho você recomenda pra quem usa 38?',
+          isHost: false,
+          createdAt: minsAgo(8),
+        },
+        {
+          id: 'msg-3',
+          sessionId: 'live-main-1',
+          userName: 'Edson Grubert',
+          message:
+            'Mari, o tamanho M fica impecável! O tecido é 100% linho europeu pré-encolhido.',
+          isHost: true,
+          createdAt: minsAgo(6),
+        },
+        {
+          id: 'msg-4',
+          sessionId: 'live-main-1',
+          userName: 'Juliana Costa',
+          message: 'Acabei de garantir o meu com o cupom da live!',
+          isHost: false,
+          createdAt: minsAgo(2),
+        },
+      ])
+      .onConflictDoNothing();
+
+    // Contas iniciais sem senhas hardcoded — Proprietário assume acesso via Primeiro Acesso (claim-owner)
+    await tx
+      .insert(users)
+      .values([
+        {
+          id: 'u-customer-1',
+          name: 'Camila Ferreira',
+          email: 'camila@exemplo.com.br',
+          passwordHash: '',
+          cpf: '123.456.789-00',
+          phone: '(11) 99123-4567',
+          role: 'CUSTOMER',
+          ownerClaimed: false,
+          isActive: true,
+          createdAt: daysAgo(20),
+          updatedAt: daysAgo(20),
+        },
+      ])
+      .onConflictDoNothing();
+
+    await tx
+      .insert(categories)
+      .values([
+        {
+          id: 'cat-1',
+          parentId: null,
+          name: 'Vestidos & Macacões',
+          slug: 'vestidos-macacoes',
+          description: 'Peças únicas fluidas e de alfaiataria em linho e seda.',
+          imageUrl:
+            'https://images.unsplash.com/photo-1572804013309-59a88b7e92f1?auto=format&fit=crop&w=300&q=80',
+          position: 1,
+          isActive: true,
+          createdAt: now,
+          sizeChartTemplate: {
+            title: 'Guia de Medidas — Vestidos e Peças Únicas',
+            instructions:
+              'Meça com fita métrica rente ao corpo sem apertar. Todas as medidas estão em centímetros (cm).',
+            columns: ['Tamanho', 'Busto (cm)', 'Cintura (cm)', 'Quadril (cm)', 'Comprimento (cm)'],
+            rows: [
+              { size: 'PP (36)', 'Busto (cm)': '82 - 86', 'Cintura (cm)': '62 - 66', 'Quadril (cm)': '90 - 94', 'Comprimento (cm)': '118' },
+              { size: 'P (38)', 'Busto (cm)': '86 - 90', 'Cintura (cm)': '66 - 70', 'Quadril (cm)': '94 - 98', 'Comprimento (cm)': '120' },
+              { size: 'M (40)', 'Busto (cm)': '90 - 96', 'Cintura (cm)': '70 - 76', 'Quadril (cm)': '98 - 104', 'Comprimento (cm)': '122' },
+              { size: 'G (42)', 'Busto (cm)': '96 - 102', 'Cintura (cm)': '76 - 82', 'Quadril (cm)': '104 - 110', 'Comprimento (cm)': '124' },
+              { size: 'GG (44)', 'Busto (cm)': '102 - 108', 'Cintura (cm)': '82 - 88', 'Quadril (cm)': '110 - 116', 'Comprimento (cm)': '125' },
+            ],
+          },
+        },
+        {
+          id: 'cat-2',
+          parentId: null,
+          name: 'Blusas, Camisas & Tops',
+          slug: 'blusas-camisas',
+          description: 'Algodão egípcio puro, viscose encorpada e camisas de botão.',
+          imageUrl:
+            'https://images.unsplash.com/photo-1521572163474-6864f9cf17ab?auto=format&fit=crop&w=300&q=80',
+          position: 2,
+          isActive: true,
+          createdAt: now,
+          sizeChartTemplate: {
+            title: 'Guia de Medidas — Blusas e Camisas',
+            instructions: 'Medidas corporais recomendadas em centímetros (cm).',
+            columns: ['Tamanho', 'Busto (cm)', 'Cintura (cm)', 'Ombro a Ombro (cm)', 'Comprimento Manga (cm)'],
+            rows: [
+              { size: 'PP', 'Busto (cm)': '80 - 84', 'Cintura (cm)': '60 - 64', 'Ombro a Ombro (cm)': '37', 'Comprimento Manga (cm)': '59' },
+              { size: 'P', 'Busto (cm)': '84 - 88', 'Cintura (cm)': '64 - 68', 'Ombro a Ombro (cm)': '38.5', 'Comprimento Manga (cm)': '60' },
+              { size: 'M', 'Busto (cm)': '88 - 94', 'Cintura (cm)': '68 - 74', 'Ombro a Ombro (cm)': '40', 'Comprimento Manga (cm)': '61' },
+              { size: 'G', 'Busto (cm)': '94 - 100', 'Cintura (cm)': '74 - 80', 'Ombro a Ombro (cm)': '41.5', 'Comprimento Manga (cm)': '62' },
+              { size: 'GG', 'Busto (cm)': '100 - 108', 'Cintura (cm)': '80 - 88', 'Ombro a Ombro (cm)': '43', 'Comprimento Manga (cm)': '63' },
+            ],
+          },
+        },
+        {
+          id: 'cat-3',
+          parentId: null,
+          name: 'Calças & Alfaiataria',
+          slug: 'calcas-alfaiataria',
+          description: 'Wide leg estruturada, pantalonas e cortes retos com caimento impecável.',
+          imageUrl:
+            'https://images.unsplash.com/photo-1509631179647-0177331693ae?auto=format&fit=crop&w=300&q=80',
+          position: 3,
+          isActive: true,
+          createdAt: now,
+          sizeChartTemplate: {
+            title: 'Guia de Medidas — Calças e Alfaiataria',
+            instructions: 'Meça a cintura na altura do umbigo e o quadril na parte mais larga.',
+            columns: ['Tamanho', 'Cintura (cm)', 'Quadril (cm)', 'Gancho (cm)', 'Comprimento Perna (cm)'],
+            rows: [
+              { size: '36', 'Cintura (cm)': '64 - 68', 'Quadril (cm)': '92 - 96', 'Gancho (cm)': '29', 'Comprimento Perna (cm)': '106' },
+              { size: '38', 'Cintura (cm)': '68 - 72', 'Quadril (cm)': '96 - 100', 'Gancho (cm)': '30', 'Comprimento Perna (cm)': '107' },
+              { size: '40', 'Cintura (cm)': '72 - 76', 'Quadril (cm)': '100 - 104', 'Gancho (cm)': '31', 'Comprimento Perna (cm)': '108' },
+              { size: '42', 'Cintura (cm)': '76 - 80', 'Quadril (cm)': '104 - 108', 'Gancho (cm)': '32', 'Comprimento Perna (cm)': '109' },
+              { size: '44', 'Cintura (cm)': '80 - 86', 'Quadril (cm)': '108 - 114', 'Gancho (cm)': '33', 'Comprimento Perna (cm)': '110' },
+            ],
+          },
+        },
+        {
+          id: 'cat-4',
+          parentId: null,
+          name: 'Casacos & Blazers',
+          slug: 'casacos-blazers',
+          description: 'Blazers de corte impecável, trench coats e alfaiataria invernal.',
+          imageUrl:
+            'https://images.unsplash.com/photo-1539109136881-3be0616acf4b?auto=format&fit=crop&w=300&q=80',
+          position: 4,
+          isActive: true,
+          createdAt: now,
+          sizeChartTemplate: {
+            title: 'Guia de Medidas — Casacos e Blazers',
+            instructions: 'Meça sobre uma camisa leve para garantir conforto e caimento nos ombros.',
+            columns: ['Tamanho', 'Ombro (cm)', 'Busto (cm)', 'Cintura (cm)', 'Manga (cm)', 'Comprimento (cm)'],
+            rows: [
+              { size: '36', 'Ombro (cm)': '39', 'Busto (cm)': '88 - 92', 'Cintura (cm)': '70 - 74', 'Manga (cm)': '60', 'Comprimento (cm)': '72' },
+              { size: '38', 'Ombro (cm)': '40.5', 'Busto (cm)': '92 - 96', 'Cintura (cm)': '74 - 78', 'Manga (cm)': '61', 'Comprimento (cm)': '73' },
+              { size: '40', 'Ombro (cm)': '42', 'Busto (cm)': '96 - 102', 'Cintura (cm)': '78 - 84', 'Manga (cm)': '62', 'Comprimento (cm)': '74' },
+              { size: '42', 'Ombro (cm)': '43.5', 'Busto (cm)': '102 - 108', 'Cintura (cm)': '84 - 90', 'Manga (cm)': '63', 'Comprimento (cm)': '75' },
+            ],
+          },
+        },
+        {
+          id: 'cat-5',
+          parentId: null,
+          name: 'Saias & Shorts',
+          slug: 'saias-shorts',
+          description: 'Saias midi plissadas, evasê e shorts com cinto faixa em tecidos naturais.',
+          imageUrl:
+            'https://images.unsplash.com/photo-1583496661160-fb5886a0aaaa?auto=format&fit=crop&w=300&q=80',
+          position: 5,
+          isActive: true,
+          createdAt: now,
+          sizeChartTemplate: {
+            title: 'Guia de Medidas — Saias e Shorts',
+            instructions: 'Medidas corporais recomendadas em centímetros.',
+            columns: ['Tamanho', 'Cintura (cm)', 'Quadril (cm)', 'Comprimento Saia (cm)'],
+            rows: [
+              { size: '36', 'Cintura (cm)': '64 - 68', 'Quadril (cm)': '92 - 96', 'Comprimento Saia (cm)': '82' },
+              { size: '38', 'Cintura (cm)': '68 - 72', 'Quadril (cm)': '96 - 100', 'Comprimento Saia (cm)': '83' },
+              { size: '40', 'Cintura (cm)': '72 - 76', 'Quadril (cm)': '100 - 104', 'Comprimento Saia (cm)': '84' },
+              { size: '42', 'Cintura (cm)': '76 - 82', 'Quadril (cm)': '104 - 110', 'Comprimento Saia (cm)': '85' },
+            ],
+          },
+        },
+      ])
+      .onConflictDoNothing();
+
+    const productRows = [
+      {
+        id: 'prod-1',
+        categoryId: 'cat-1',
+        name: 'Vestido Midi Linho Puro com Fenda Lateral',
+        slug: 'vestido-midi-linho-puro-fenda-lateral',
+        description:
+          'Confeccionado em 100% linho premium com toque macio e caimento fluido. Possui decote sutil em V, fenda lateral elegante e forro em algodão suave. Ideal para dias solares com elegância despojada.',
+        fabricDetails: '100% Linho Puro Certificado Europeu. Forro: 100% Algodão Cambraia.',
+        careInstructions:
+          'Lavar à mão ou ciclo delicado com água fria. Não centrifugar. Secar à sombra no cabide. Passar a ferro morno com vapor.',
+        isActive: true,
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: 'prod-2',
+        categoryId: 'cat-2',
+        name: 'Camiseta Oversized Algodão Egípcio Penteado',
+        slug: 'camiseta-oversized-algodao-egipcio',
+        description:
+          'A peça essencial definitiva. Malha encorpada de 240g/m² em algodão egípcio de fibra longa. Gola canelada de 2.5cm que não laceia após as lavagens.',
+        fabricDetails: '100% Algodão Egípcio Penteado Gramatura 240g.',
+        careInstructions: 'Lavar em água fria. Não usar alvejante. Não secar em secadora.',
+        isActive: true,
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: 'prod-3',
+        categoryId: 'cat-3',
+        name: 'Calça Alfaiataria Wide Leg Pregas Duplas',
+        slug: 'calca-alfaiataria-wide-leg-pregas',
+        description:
+          'Corte sofisticado de alfaiataria com pregas frontais bem marcadas, cós anatômico e bolsos faca. Tecido encorpado que não amassa com facilidade.',
+        fabricDetails: 'Crepe de Alfaiataria Premium (95% Poliéster de Alta Densidade, 5% Elastano).',
+        careInstructions:
+          'Lavagem suave a 30°C. Passar a ferro em temperatura média com tecido de proteção.',
+        isActive: true,
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: 'prod-4',
+        categoryId: 'cat-4',
+        name: 'Blazer Estruturado em Linho Misto Abotoamento Duplo',
+        slug: 'blazer-estruturado-linho-misto-abotoamento-duplo',
+        description:
+          'Blazer de alfaiataria clássica com forro interno acetinado, ombreiras sutis para postura impecável e botões rajados em madrepérola natural.',
+        fabricDetails: '60% Linho Nobre, 40% Viscose Especial. Forro: 100% Acetato Respirável.',
+        careInstructions: 'Lavagem especializada a seco. Passar com vaporizador vertical.',
+        isActive: true,
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: 'prod-5',
+        categoryId: 'cat-4',
+        name: 'Trench Coat Clássico Sarjado com Cinto Fivela',
+        slug: 'trench-coat-classico-sarjado-cinto-fivela',
+        description:
+          'Modelagem alongada com acabamento repelente a garoas leves, gola pontuda de alfaiataria e cinto removível com fivela forrada no mesmo tecido.',
+        fabricDetails: '100% Algodão Sarjado Fio Penteado com Acabamento Water-Repellent.',
+        careInstructions: 'Lavagem suave à mão. Não alvejar. Secagem na horizontal.',
+        isActive: true,
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: 'prod-6',
+        categoryId: 'cat-2',
+        name: 'Camisa Manga Longa Seda Pura Carcela Oculta',
+        slug: 'camisa-manga-longa-seda-pura-carcela-oculta',
+        description:
+          'Camisa refinada com carcela francesa que esconde os botões frontais, punhos chanfrados e caimento líquido sobre o corpo. Elegância minimalista pura.',
+        fabricDetails: '100% Seda Pura Mulberry 19 Momme.',
+        careInstructions: 'Lavar à mão com sabão neutro para seda ou lavagem a seco profissional.',
+        isActive: true,
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: 'prod-7',
+        categoryId: 'cat-5',
+        name: 'Saia Midi Evasê Linho Puro com Botões Tartaruga',
+        slug: 'saia-midi-evase-linho-puro-botoes-tartaruga',
+        description:
+          'Corte evasê com bolsos laterais invisíveis e abotoamento frontal com botões estilo tartaruga. Peça fresca e versátil para usar do dia à noite.',
+        fabricDetails: '100% Linho Puro Amaciado em Lavanderia Ecológica.',
+        careInstructions: 'Lavar em água fria. Secar à sombra.',
+        isActive: true,
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: 'prod-8',
+        categoryId: 'cat-1',
+        name: 'Macacão Pantalona Decote V Costas Abertas',
+        slug: 'macacao-pantalona-decote-v-costas-abertas',
+        description:
+          'Peça de impacto com costas abertas geométricas, faixa para amarração na cintura e pernas amplas pantalona com caimento escultural.',
+        fabricDetails: '70% Modal Tencel, 30% Linho Europeu.',
+        careInstructions: 'Ciclo delicado. Não usar secadora. Passar pelo avesso.',
+        isActive: true,
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: 'prod-9',
+        categoryId: 'cat-5',
+        name: 'Shorts Alfaiataria Pregas com Faixa Linho',
+        slug: 'shorts-alfaiataria-pregas-faixa-linho',
+        description:
+          'Comprimento bermudinha elegante com pregas duplas, bolsos faca e passantes largos acompanhados de cinto de amarrar.',
+        fabricDetails: '55% Linho, 45% Algodão Orgânico.',
+        careInstructions: 'Lavar à máquina em modo suave até 30°C.',
+        isActive: true,
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: 'prod-10',
+        categoryId: 'cat-2',
+        name: 'Regata Canelada Tricot Fio Nobre Pima',
+        slug: 'regata-canelada-tricot-fio-nobre-pima',
+        description:
+          'Gola redonda anatômica com cavas que cobrem a alça do sutiã. Tecido encorpado canelado que modela sem marcar.',
+        fabricDetails: '90% Algodão Pima Peruano, 10% Elastano Nobre.',
+        careInstructions: 'Lavar à mão ou em saquinho protetor. Secar na horizontal.',
+        isActive: true,
+        createdAt: now,
+        updatedAt: now,
+      },
+    ];
+
+    await tx.insert(products).values(productRows).onConflictDoNothing();
+
+    const variantRows: any[] = [];
+    const inventoryRows: any[] = [];
+    let vCounter = 1;
+
+    const addVariants = (
+      prodId: string,
+      slug: string,
+      colors: { name: string; hex: string }[],
+      sizes: string[],
+      basePriceCents: number,
+      promoPriceCents: number | null,
+      stockFn: (size: string) => number
+    ) => {
+      for (const color of colors) {
+        for (const size of sizes) {
+          const idx = vCounter++;
+          const variantId = `var-${prodId}-${idx}`;
+          const sku = `${slug.slice(0, 3).toUpperCase()}-${color.name.slice(0, 3).toUpperCase()}-${size}-${idx}`;
+          const totalQty = stockFn(size);
+
+          variantRows.push({
+            id: variantId,
+            productId: prodId,
+            sku,
+            colorName: color.name,
+            colorHex: color.hex,
+            size,
+            priceCents: basePriceCents,
+            promoPriceCents: size === '36' || size === 'PP' ? promoPriceCents : null,
+            barcode: `78900011${idx}9`,
+            weightGrams: 350,
+            heightCm: 4,
+            widthCm: 25,
+            depthCm: 32,
+            isActive: true,
+            createdAt: now,
+          });
+
+          inventoryRows.push({
+            id: `inv-${variantId}`,
+            variantId,
+            totalQuantity: totalQty,
+            reservedQuantity: 0,
+            updatedAt: now,
+          });
+        }
+      }
+    };
+
+    addVariants('prod-1', 'vestido-midi-linho-puro-fenda-lateral', [
+      { name: 'Areia Natural', hex: '#E6D7C3' },
+      { name: 'Preto Noir', hex: '#111111' },
+      { name: 'Terracota Solar', hex: '#C2593F' },
+    ], ['36', '38', '40', '42'], 45900, 39900, (s) => (s === '36' ? 2 : 10));
+
+    addVariants('prod-2', 'camiseta-oversized-algodao-egipcio', [
+      { name: 'Branco Giz', hex: '#FAF9F6' },
+      { name: 'Preto Profundo', hex: '#0A0A0A' },
+      { name: 'Verde Sálvia', hex: '#879F84' },
+    ], ['P', 'M', 'G', 'GG'], 18900, null, () => 20);
+
+    addVariants('prod-3', 'calca-alfaiataria-wide-leg-pregas', [
+      { name: 'Preto Clássico', hex: '#0D0D0D' },
+      { name: 'Cru Alfaiataria', hex: '#ECE7DE' },
+    ], ['36', '38', '40', '42', '44'], 38900, 34900, (s) => (s === '42' ? 1 : 8));
+
+    addVariants('prod-4', 'blazer-estruturado-linho-misto-abotoamento-duplo', [
+      { name: 'Bege Camel', hex: '#C19A6B' },
+      { name: 'Off-White Puro', hex: '#FDFBF7' },
+      { name: 'Azul Marinho Real', hex: '#1D2A44' },
+    ], ['36', '38', '40', '42'], 68900, null, () => 7);
+
+    addVariants('prod-5', 'trench-coat-classico-sarjado-cinto-fivela', [
+      { name: 'Cáqui Clássico', hex: '#C3B091' },
+      { name: 'Preto Grafite', hex: '#1C1C1C' },
+    ], ['36', '38', '40', '42'], 79900, 72900, () => 6);
+
+    addVariants('prod-6', 'camisa-manga-longa-seda-pura-carcela-oculta', [
+      { name: 'Pérola Natural', hex: '#EAE6DF' },
+      { name: 'Champagne Dourado', hex: '#F7E7CE' },
+    ], ['PP', 'P', 'M', 'G'], 54900, null, () => 9);
+
+    addVariants('prod-7', 'saia-midi-evase-linho-puro-botoes-tartaruga', [
+      { name: 'Linho Cru', hex: '#E8DCC4' },
+      { name: 'Verde Oliva', hex: '#556B2F' },
+    ], ['36', '38', '40', '42'], 36900, null, () => 12);
+
+    addVariants('prod-8', 'macacao-pantalona-decote-v-costas-abertas', [
+      { name: 'Preto Escultural', hex: '#111111' },
+      { name: 'Terracota Argila', hex: '#A75D47' },
+    ], ['36', '38', '40', '42'], 52900, 47900, () => 8);
+
+    addVariants('prod-9', 'shorts-alfaiataria-pregas-faixa-linho', [
+      { name: 'Linho Areia', hex: '#DECBB5' },
+      { name: 'Azul Petróleo', hex: '#1F3438' },
+    ], ['36', '38', '40', '42'], 27900, null, () => 14);
+
+    addVariants('prod-10', 'regata-canelada-tricot-fio-nobre-pima', [
+      { name: 'Off-White', hex: '#FDFCF7' },
+      { name: 'Preto Básico', hex: '#000000' },
+      { name: 'Marrom Canela', hex: '#8B4513' },
+    ], ['PP', 'P', 'M', 'G'], 14900, null, () => 25);
+
+    await tx.insert(productVariants).values(variantRows).onConflictDoNothing();
+    await tx.insert(inventory).values(inventoryRows).onConflictDoNothing();
+
+    const imageRows = [
+      { id: 'img-prod-1-1', productId: 'prod-1', variantId: null, url: 'https://images.unsplash.com/photo-1572804013309-59a88b7e92f1?auto=format&fit=crop&w=1000&q=85', altText: 'Vestido Midi Linho Puro Areia Natural em modelo', position: 1, isCover: true, isModelPhoto: true },
+      { id: 'img-prod-1-2', productId: 'prod-1', variantId: null, url: 'https://images.unsplash.com/photo-1515372039744-b8f02a3ae446?auto=format&fit=crop&w=1000&q=85', altText: 'Detalhe do linho e fenda lateral do vestido midi', position: 2, isCover: false, isModelPhoto: true },
+      { id: 'img-prod-2-1', productId: 'prod-2', variantId: null, url: 'https://images.unsplash.com/photo-1521572163474-6864f9cf17ab?auto=format&fit=crop&w=1000&q=85', altText: 'Camiseta Oversized Algodão Egípcio em modelo Searchy', position: 1, isCover: true, isModelPhoto: true },
+      { id: 'img-prod-2-2', productId: 'prod-2', variantId: null, url: 'https://images.unsplash.com/photo-1503342394128-c104d54dba01?auto=format&fit=crop&w=1000&q=85', altText: 'Camiseta Oversized Preta Searchy', position: 2, isCover: false, isModelPhoto: true },
+      { id: 'img-prod-3-1', productId: 'prod-3', variantId: null, url: 'https://images.unsplash.com/photo-1509631179647-0177331693ae?auto=format&fit=crop&w=1000&q=85', altText: 'Calça Alfaiataria Wide Leg em modelo', position: 1, isCover: true, isModelPhoto: true },
+      { id: 'img-prod-3-2', productId: 'prod-3', variantId: null, url: 'https://images.unsplash.com/photo-1551803091-e20673f15770?auto=format&fit=crop&w=1000&q=85', altText: 'Cós e pregas frontais da calça de alfaiataria', position: 2, isCover: false, isModelPhoto: true },
+      { id: 'img-prod-4-1', productId: 'prod-4', variantId: null, url: 'https://images.unsplash.com/photo-1539109136881-3be0616acf4b?auto=format&fit=crop&w=1000&q=85', altText: 'Blazer Estruturado em Linho Misto Bege Camel em modelo', position: 1, isCover: true, isModelPhoto: true },
+      { id: 'img-prod-4-2', productId: 'prod-4', variantId: null, url: 'https://images.unsplash.com/photo-1584273143981-41c073dfe8f8?auto=format&fit=crop&w=1000&q=85', altText: 'Detalhe dos botões madrepérola do blazer', position: 2, isCover: false, isModelPhoto: true },
+      { id: 'img-prod-5-1', productId: 'prod-5', variantId: null, url: 'https://images.unsplash.com/photo-1544441893-675973e31985?auto=format&fit=crop&w=1000&q=85', altText: 'Trench Coat Clássico Sarjado Cáqui', position: 1, isCover: true, isModelPhoto: true },
+      { id: 'img-prod-5-2', productId: 'prod-5', variantId: null, url: 'https://images.unsplash.com/photo-1495385794356-15371f348c31?auto=format&fit=crop&w=1000&q=85', altText: 'Trench Coat vista aberta com forro', position: 2, isCover: false, isModelPhoto: true },
+      { id: 'img-prod-6-1', productId: 'prod-6', variantId: null, url: 'https://images.unsplash.com/photo-1564257631407-4deb1f99d992?auto=format&fit=crop&w=1000&q=85', altText: 'Camisa Manga Longa Seda Pura Pérola Searchy', position: 1, isCover: true, isModelPhoto: true },
+      { id: 'img-prod-7-1', productId: 'prod-7', variantId: null, url: 'https://images.unsplash.com/photo-1583496661160-fb5886a0aaaa?auto=format&fit=crop&w=1000&q=85', altText: 'Saia Midi Evasê Linho Puro com Botões Tartaruga', position: 1, isCover: true, isModelPhoto: true },
+      { id: 'img-prod-8-1', productId: 'prod-8', variantId: null, url: 'https://images.unsplash.com/photo-1515886657613-9f3515b0c78f?auto=format&fit=crop&w=1000&q=85', altText: 'Macacão Pantalona Preto com Costas Abertas', position: 1, isCover: true, isModelPhoto: true },
+      { id: 'img-prod-9-1', productId: 'prod-9', variantId: null, url: 'https://images.unsplash.com/photo-1594633312681-425c7b97ccd1?auto=format&fit=crop&w=1000&q=85', altText: 'Shorts de alfaiataria em linho com pregas', position: 1, isCover: true, isModelPhoto: true },
+      { id: 'img-prod-10-1', productId: 'prod-10', variantId: null, url: 'https://images.unsplash.com/photo-1503342217505-b0a15ec3261c?auto=format&fit=crop&w=1000&q=85', altText: 'Regata Canelada Tricot Algodão Pima Peruano', position: 1, isCover: true, isModelPhoto: true },
+    ];
+
+    await tx.insert(productImages).values(imageRows).onConflictDoNothing();
+
+    await tx
+      .insert(coupons)
+      .values([
+        {
+          id: 'coup-1',
+          code: 'BEMVINDO10',
+          discountType: 'PERCENT',
+          discountValue: 10,
+          minOrderCents: 15000,
+          maxDiscountCents: 10000,
+          totalUsageLimit: 1000,
+          usageCount: 42,
+          perUserLimit: 1,
+          startsAt: daysAgo(30),
+          expiresAt: daysAhead(90),
+          isActive: true,
+          createdAt: now,
+        },
+        {
+          id: 'coup-2',
+          code: 'PRIMEIRACOMPRA',
+          discountType: 'FIXED',
+          discountValue: 4000,
+          minOrderCents: 25000,
+          maxDiscountCents: null,
+          totalUsageLimit: 500,
+          usageCount: 23,
+          perUserLimit: 1,
+          startsAt: daysAgo(10),
+          expiresAt: daysAhead(120),
+          isActive: true,
+          createdAt: now,
+        },
+        {
+          id: 'coup-3',
+          code: 'LINHO15',
+          discountType: 'PERCENT',
+          discountValue: 15,
+          minOrderCents: 35000,
+          maxDiscountCents: 15000,
+          totalUsageLimit: 300,
+          usageCount: 8,
+          perUserLimit: 1,
+          startsAt: daysAgo(5),
+          expiresAt: daysAhead(60),
+          isActive: true,
+          createdAt: now,
+        },
+      ])
+      .onConflictDoNothing();
+
+    await tx
+      .insert(reviews)
+      .values([
+        {
+          id: 'rev-1',
+          productId: 'prod-1',
+          userId: 'u-customer-1',
+          userName: 'Camila F.',
+          orderItemId: 'item-seed-1',
+          rating: 5,
+          fitFeedback: 'TRUE_TO_SIZE',
+          title: 'Caimento impecável e linho de altíssimo padrão',
+          comment:
+            'Comprei o tamanho 38 guiando-me exatamente pela tabela de medidas da cintura e busto. Ficou perfeito no corpo, sem sobras na fenda.',
+          purchasedSize: '38 (Areia Natural)',
+          isVerifiedPurchase: true,
+          createdAt: daysAgo(5),
+        },
+        {
+          id: 'rev-2',
+          productId: 'prod-2',
+          userId: 'u-customer-1',
+          userName: 'Juliana M.',
+          orderItemId: 'item-seed-2',
+          rating: 5,
+          fitFeedback: 'TRUE_TO_SIZE',
+          title: 'Gola perfeita e tecido encorpado',
+          comment:
+            'A melhor camiseta oversized nacional. A gola de 2,5cm sustenta a peça estruturada.',
+          purchasedSize: 'M (Branco Giz)',
+          isVerifiedPurchase: true,
+          createdAt: daysAgo(2),
+        },
+        {
+          id: 'rev-3',
+          productId: 'prod-3',
+          userId: 'u-customer-1',
+          userName: 'Beatriz L.',
+          orderItemId: 'item-seed-3',
+          rating: 5,
+          fitFeedback: 'TRUE_TO_SIZE',
+          title: 'Corte de alfaiataria impecável',
+          comment: 'Tenho 1,70m e o comprimento ficou exato. O tecido não amarrota na mala.',
+          purchasedSize: '38 (Cru Alfaiataria)',
+          isVerifiedPurchase: true,
+          createdAt: daysAgo(8),
+        },
+        {
+          id: 'rev-4',
+          productId: 'prod-4',
+          userId: 'u-customer-1',
+          userName: 'Mariana S.',
+          orderItemId: 'item-seed-4',
+          rating: 5,
+          fitFeedback: 'TRUE_TO_SIZE',
+          title: 'Ombreira na medida certa, muito chique',
+          comment: 'O linho misto com viscose dá um toque macio sem ficar pinicando.',
+          purchasedSize: '38 (Bege Camel)',
+          isVerifiedPurchase: true,
+          createdAt: daysAgo(12),
+        },
+        {
+          id: 'rev-5',
+          productId: 'prod-5',
+          userId: 'u-customer-1',
+          userName: 'Renata C.',
+          orderItemId: 'item-seed-5',
+          rating: 5,
+          fitFeedback: 'LARGER',
+          title: 'Modelagem bem ampla e elegante',
+          comment: 'Como é oversized, o 36 vestiu com folga elegante para sobrepor tricot.',
+          purchasedSize: '36 (Cáqui Clássico)',
+          isVerifiedPurchase: true,
+          createdAt: daysAgo(15),
+        },
+        {
+          id: 'rev-6',
+          productId: 'prod-1',
+          userId: 'u-customer-1',
+          userName: 'Fernanda K.',
+          orderItemId: 'item-seed-6',
+          rating: 4,
+          fitFeedback: 'SMALLER',
+          title: 'Linho lindo, fenda elegante',
+          comment: 'Recomendo conferir a medida da cintura no guia se tiver quadril mais largo.',
+          purchasedSize: '36 (Preto Noir)',
+          isVerifiedPurchase: true,
+          createdAt: daysAgo(20),
+        },
+      ])
+      .onConflictDoNothing();
+
+    await tx
+      .insert(orders)
+      .values([
+        {
+          id: 'ord-seed-1',
+          displayId: 'SRC-918234',
+          userId: 'u-customer-1',
+          guestEmail: 'camila@exemplo.com.br',
+          orderStatus: 'COMPLETED',
+          paymentStatus: 'PAID',
+          fulfillmentStatus: 'DELIVERED',
+          returnStatus: 'NONE',
+          subtotalCents: 45900,
+          discountCents: 4000,
+          shippingCents: 0,
+          totalCents: 41900,
+          couponId: 'coup-2',
+          shippingService: 'standard',
+          shippingAddress: {
+            recipientName: 'Camila Ferreira',
+            zipCode: '01310-100',
+            street: 'Avenida Paulista',
+            number: '1000',
+            complement: 'Apto 82',
+            neighborhood: 'Bela Vista',
+            city: 'São Paulo',
+            state: 'SP',
+          },
+          createdAt: daysAgo(14),
+          updatedAt: daysAgo(10),
+        },
+        {
+          id: 'ord-seed-2',
+          displayId: 'SRC-837190',
+          userId: 'u-customer-1',
+          guestEmail: 'camila@exemplo.com.br',
+          orderStatus: 'CONFIRMED',
+          paymentStatus: 'PAID',
+          fulfillmentStatus: 'SHIPPED',
+          returnStatus: 'NONE',
+          subtotalCents: 57800,
+          discountCents: 0,
+          shippingCents: 0,
+          totalCents: 57800,
+          couponId: null,
+          shippingService: 'express',
+          shippingAddress: {
+            recipientName: 'Camila Ferreira',
+            zipCode: '01310-100',
+            street: 'Avenida Paulista',
+            number: '1000',
+            complement: 'Apto 82',
+            neighborhood: 'Bela Vista',
+            city: 'São Paulo',
+            state: 'SP',
+          },
+          createdAt: daysAgo(3),
+          updatedAt: daysAgo(1),
+        },
+        {
+          id: 'ord-seed-3',
+          displayId: 'SRC-542109',
+          userId: 'u-customer-1',
+          guestEmail: 'camila@exemplo.com.br',
+          orderStatus: 'PENDING_PAYMENT',
+          paymentStatus: 'PENDING',
+          fulfillmentStatus: 'PENDING',
+          returnStatus: 'NONE',
+          subtotalCents: 68900,
+          discountCents: 6890,
+          shippingCents: 0,
+          totalCents: 62010,
+          couponId: 'coup-1',
+          shippingService: 'standard',
+          shippingAddress: {
+            recipientName: 'Camila Ferreira',
+            zipCode: '01310-100',
+            street: 'Avenida Paulista',
+            number: '1000',
+            neighborhood: 'Bela Vista',
+            city: 'São Paulo',
+            state: 'SP',
+          },
+          createdAt: minsAgo(120),
+          updatedAt: now,
+        },
+      ])
+      .onConflictDoNothing();
+
+    await tx
+      .insert(orderItems)
+      .values([
+        {
+          id: 'item-seed-1',
+          orderId: 'ord-seed-1',
+          variantId: 'var-prod-1-2',
+          productName: 'Vestido Midi Linho Puro com Fenda Lateral',
+          variantSku: 'VES-ARE-38',
+          colorName: 'Areia Natural',
+          size: '38',
+          unitPriceCents: 45900,
+          quantity: 1,
+          totalCents: 45900,
+        },
+        {
+          id: 'item-seed-2',
+          orderId: 'ord-seed-2',
+          variantId: 'var-prod-2-14',
+          productName: 'Camiseta Oversized Algodão Egípcio Penteado',
+          variantSku: 'CAM-BRA-M',
+          colorName: 'Branco Giz',
+          size: 'M',
+          unitPriceCents: 18900,
+          quantity: 1,
+          totalCents: 18900,
+        },
+        {
+          id: 'item-seed-3',
+          orderId: 'ord-seed-2',
+          variantId: 'var-prod-3-26',
+          productName: 'Calça Alfaiataria Wide Leg Pregas Duplas',
+          variantSku: 'CAL-PRE-38',
+          colorName: 'Preto Clássico',
+          size: '38',
+          unitPriceCents: 38900,
+          quantity: 1,
+          totalCents: 38900,
+        },
+      ])
+      .onConflictDoNothing();
+
+    await tx
+      .insert(payments)
+      .values([
+        {
+          id: 'pay-seed-1',
+          orderId: 'ord-seed-1',
+          paymentMethod: 'PIX',
+          status: 'PAID',
+          amountCents: 41900,
+          installments: 1,
+          gatewayName: 'MercadoPago Adapter',
+          gatewayTransactionId: 'mp-tx-99881122',
+          paidAt: daysAgo(14),
+          createdAt: daysAgo(14),
+        },
+        {
+          id: 'pay-seed-2',
+          orderId: 'ord-seed-2',
+          paymentMethod: 'CREDIT_CARD',
+          status: 'PAID',
+          amountCents: 57800,
+          installments: 3,
+          gatewayName: 'MercadoPago Adapter',
+          gatewayTransactionId: 'mp-tx-33445566',
+          paidAt: daysAgo(3),
+          createdAt: daysAgo(3),
+        },
+        {
+          id: 'pay-seed-3',
+          orderId: 'ord-seed-3',
+          paymentMethod: 'PIX',
+          status: 'PENDING',
+          amountCents: 62010,
+          installments: 1,
+          gatewayName: 'MercadoPago Adapter',
+          gatewayTransactionId: 'mp-tx-77889900',
+          pixCode:
+            '00020126580014br.gov.bcb.pix0136searchy-pix-seed-preview520400005303986540620.105802BR5926SEARCHY BY EDSON GRUBERT6009SAO PAULO62070503***6304D11B',
+          pixQrCode:
+            'https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=00020126580014br.gov.bcb.pix0136searchy-pix-seed-preview520400005303986540620.105802BR5926SEARCHY BY EDSON GRUBERT6009SAO PAULO62070503***6304D11B',
+          createdAt: minsAgo(120),
+        },
+      ])
+      .onConflictDoNothing();
+
+    const defaultLayout = createDefaultStudioLayout();
+    const versionId = 'ver-seed-1';
+    await tx
+      .insert(layoutVersions)
+      .values({
+        id: versionId,
+        pageSlug: 'home',
+        versionNumber: 1,
+        label: 'v1 • Editorial Marfim (Original)',
+        summary: 'Layout boutique inicial Searchy, by Edson Grubert',
+        state: defaultLayout,
+        createdBy: 'SYSTEM_SEED',
+        createdAt: now,
+      })
+      .onConflictDoNothing();
+
+    await tx
+      .insert(siteLayouts)
+      .values({
+        id: 'layout-home',
+        pageSlug: 'home',
+        draftState: defaultLayout,
+        publishedState: defaultLayout,
+        publishedVersionId: versionId,
+        updatedBy: 'SYSTEM_SEED',
+        updatedAt: now,
+      })
+      .onConflictDoNothing();
+
+    await tx
+      .insert(auditLogs)
+      .values([
+        {
+          id: 'aud-seed-1',
+          actorId: 'SYSTEM_SEED',
+          action: 'CATALOG_PUBLISHED',
+          entityType: 'Catalog',
+          entityId: 'cat-all',
+          oldValue: null,
+          newValue: { itemsCount: 10 },
+          createdAt: daysAgo(1),
+        },
+        {
+          id: 'aud-seed-2',
+          actorId: 'SYSTEM_SEED',
+          action: 'COUPON_CREATED',
+          entityType: 'Coupon',
+          entityId: 'coup-1',
+          oldValue: null,
+          newValue: { code: 'BEMVINDO10', discount: '10%' },
+          createdAt: daysAgo(1),
+        },
+      ])
+      .onConflictDoNothing();
+  });
+
+  await ensureBrandAndStudioSynced();
+}

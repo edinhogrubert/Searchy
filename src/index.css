@@ -1,0 +1,108 @@
+@import "tailwindcss";
+
+:root {
+  /* Searchy Boutique Design Tokens */
+  --searchy-onyx: #171717;
+  --searchy-ivory: #F8F6F1;
+  --searchy-ivory-elevated: #FFFDF9;
+  --searchy-sand: #D8CBBB;
+  --searchy-sand-soft: #EDE6DB;
+  --searchy-champagne: #A58B64;
+  --searchy-bordeaux: #652D3C;
+  --searchy-bordeaux-soft: #F5ECEE;
+  --searchy-ink-muted: #5C574F;
+  --searchy-border: rgba(23, 23, 23, 0.1);
+  --searchy-border-strong: rgba(23, 23, 23, 0.22);
+
+  /* Typography */
+  --font-editorial: 'Cormorant Garamond', Georgia, serif;
+  --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+
+  /* Fluid Type Scale */
+  --text-hero: clamp(2rem, 4vw, 3.35rem);
+  --text-section: clamp(1.4rem, 2.5vw, 2.1rem);
+
+  /* Motion Timing */
+  --ease-boutique: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@layer base {
+  html {
+    background-color: var(--searchy-ivory);
+    color: var(--searchy-onyx);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    background-color: var(--searchy-ivory);
+    color: var(--searchy-onyx);
+    overflow-x: hidden;
+  }
+
+  h1, h2, .font-editorial {
+    font-family: var(--font-editorial);
+    text-wrap: balance;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible {
+    outline: 2px solid var(--searchy-champagne);
+    outline-offset: 2px;
+  }
+}
+
+.font-serif {
+  font-family: var(--font-editorial);
+}
+
+.font-sans {
+  font-family: var(--font-sans);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@keyframes searchy-shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.skeleton-shimmer {
+  background: linear-gradient(
+    90deg,
+    #efeae1 25%,
+    #e5ddd0 50%,
+    #efeae1 75%
+  );
+  background-size: 200% 100%;
+  animation: searchy-shimmer 1.6s infinite linear;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

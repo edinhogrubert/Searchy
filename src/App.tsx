@@ -1,0 +1,884 @@
+import React, { useState, useEffect, Suspense, lazy } from 'react';
+import { ArrowRight, Tv } from 'lucide-react';
+import { MobileAppHeader } from './ui/components/MobileAppHeader.tsx';
+import { MobileBottomNav, MobileTab } from './ui/components/MobileBottomNav.tsx';
+import { CategoryStories } from './ui/components/CategoryStories.tsx';
+import { FlashSaleSection } from './ui/components/FlashSaleSection.tsx';
+import { MobileProductCard } from './ui/components/MobileProductCard.tsx';
+import { ProductDetailPage } from './ui/components/ProductDetailPage.tsx';
+import { CartView } from './ui/components/CartView.tsx';
+import { CheckoutView } from './ui/components/CheckoutView.tsx';
+import { OrdersView } from './ui/components/OrdersView.tsx';
+import { LiveCommerceView } from './ui/components/LiveCommerceView.tsx';
+import { CategoryBrowserView } from './ui/components/CategoryBrowserView.tsx';
+import { TrendsLookbookView } from './ui/components/TrendsLookbookView.tsx';
+import { UserProfileView } from './ui/components/UserProfileView.tsx';
+import { BoutiqueImage } from './ui/components/BoutiqueImage.tsx';
+import { CartItem, StoreSettings, CategoryItem } from './ui/types.ts';
+import {
+  createDefaultStudioLayout,
+  hexToRgba,
+  StudioComponentConfig,
+  StudioLayoutState,
+} from './shared/domain/studio.ts';
+
+// Lazy loading administrativo (RNF-002: carregar módulo administrativo somente quando solicitado)
+const AdminDashboard = lazy(() =>
+  import('./ui/components/AdminDashboard.tsx').then(m => ({ default: m.AdminDashboard }))
+);
+
+export default function App() {
+  const [products, setProducts] = useState<any[]>([]);
+  const [categories, setCategories] = useState<CategoryItem[]>([]);
+  const [storeSettings, setStoreSettings] = useState<StoreSettings | null>(null);
+  const [studioLayout, setStudioLayout] = useState<StudioLayoutState>(() =>
+    createDefaultStudioLayout()
+  );
+  const [loading, setLoading] = useState(true);
+  const [fetchError, setFetchError] = useState<string | null>(null);
+  const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+
+  // Controle de Navegação Principal (5 Abas Mobile: Loja, Categorias, Tendências, Sacola, Perfil)
+  const [activeTab, setActiveTab] = useState<MobileTab>('store');
+
+  // Views Dedicadas
+  const [selectedProductSlug, setSelectedProductSlug] = useState<string | null>(null);
+  const [isCartOpen, setIsCartOpen] = useState(false);
+  const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
+  const [isOrdersOpen, setIsOrdersOpen] = useState(false);
+  const [isAdminOpen, setIsAdminOpen] = useState(false);
+
+  // Banner Carousel Index
+  const [activeBannerIndex, setActiveBannerIndex] = useState(0);
+
+  // Estado do Carrinho (Persistência Local do Usuário)
+  const [cartItems, setCartItems] = useState<CartItem[]>(() => {
+    try {
+      const saved = localStorage.getItem('searchy_cart') || localStorage.getItem('aura_cart');
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  // Cupons e Frete
+  const [couponCode, setCouponCode] = useState('PRIMEIRACOMPRA');
+  const [discountCents, setDiscountCents] = useState(4000);
+  const [shippingCents, setShippingCents] = useState(0);
+  const [shippingService, setShippingService] = useState('standard');
+  const [shippingOptions, setShippingOptions] = useState<any[]>([]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('searchy_cart', JSON.stringify(cartItems));
+    } catch (e) {
+      console.error(e);
+    }
+  }, [cartItems]);
+
+  // Sincronizar URL para Página Normal de Produto
+  useEffect(() => {
+    const handlePopState = (e: PopStateEvent) => {
+      if (e.state && e.state.productSlug) {
+        setSelectedProductSlug(e.state.productSlug);
+      } else {
+        const params = new URLSearchParams(window.location.search);
+        setSelectedProductSlug(params.get('produto'));
+      }
+    };
+
+    window.addEventListener('popstate', handlePopState);
+
+    const initialParams = new URLSearchParams(window.location.search);
+    const initialSlug = initialParams.get('produto');
+    if (initialSlug) {
+      setSelectedProductSlug(initialSlug);
+    }
+
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  const handleOpenProduct = (slug: string) => {
+    setSelectedProductSlug(slug);
+    window.history.pushState({ productSlug: slug }, '', `?produto=${slug}`);
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  };
+
+  const handleCloseProduct = () => {
+    setSelectedProductSlug(null);
+    const currentParams = new URLSearchParams(window.location.search);
+    if (currentParams.has('produto')) {
+      currentParams.delete('produto');
+      const newQuery = currentParams.toString() ? `?${currentParams.toString()}` : window.location.pathname;
+      window.history.pushState({}, '', newQuery);
+    }
+  };
+
+  const handleBuyNow = (item: CartItem) => {
+    handleAddToCart(item);
+    setIsCartOpen(false);
+    setIsCheckoutOpen(true);
+  };
+
+  // Carregar produtos da API
+  const fetchProducts = () => {
+    setLoading(true);
+    setFetchError(null);
+    let url = '/api/v1/products';
+    const params = new URLSearchParams();
+    if (selectedCategory && selectedCategory !== 'envio-nacional') {
+      params.append('category', selectedCategory);
+    }
+    if (searchQuery) params.append('q', searchQuery);
+
+    if (params.toString()) {
+      url += `?${params.toString()}`;
+    }
+
+    fetch(url)
+      .then(res => {
+        if (!res.ok) throw new Error('Falha ao carregar coleção');
+        return res.json();
+      })
+      .then(data => {
+        if (data.success) {
+          setProducts(data.data);
+        } else {
+          setFetchError('Não foi possível carregar os produtos no momento.');
+        }
+      })
+      .catch(() => {
+        setFetchError('Erro de conexão ao carregar o catálogo.');
+      })
+      .finally(() => setLoading(false));
+  };
+
+  const fetchStoreSettings = () => {
+    fetch('/api/v1/store-settings')
+      .then(res => res.json())
+      .then(data => {
+        if (data.success) {
+          setStoreSettings(data.data);
+        }
+      })
+      .catch(err => console.error(err));
+  };
+
+  const fetchCategories = () => {
+    fetch('/api/v1/categories')
+      .then(res => res.json())
+      .then(data => {
+        if (data.success) {
+          setCategories(data.data);
+        }
+      })
+      .catch(err => console.error(err));
+  };
+
+  const fetchStorefrontLayout = () => {
+    fetch('/api/v1/storefront/layout')
+      .then(res => res.json())
+      .then(data => {
+        if (data.success && data.data?.layout) {
+          setStudioLayout(data.data.layout);
+        }
+      })
+      .catch(err => console.error(err));
+  };
+
+  useEffect(() => {
+    fetchStoreSettings();
+    fetchCategories();
+    fetchStorefrontLayout();
+  }, []);
+
+  useEffect(() => {
+    fetchProducts();
+  }, [selectedCategory, searchQuery]);
+
+  const handleAddToCart = (item: CartItem) => {
+    setCartItems(prev => {
+      const existing = prev.find(i => i.variantId === item.variantId);
+      if (existing) {
+        return prev.map(i =>
+          i.variantId === item.variantId
+            ? { ...i, quantity: Math.min(i.maxStock, i.quantity + item.quantity) }
+            : i
+        );
+      }
+      return [...prev, item];
+    });
+    setIsCartOpen(true);
+  };
+
+  const handleUpdateQuantity = (variantId: string, quantity: number) => {
+    if (quantity <= 0) {
+      handleRemoveItem(variantId);
+      return;
+    }
+    setCartItems(prev =>
+      prev.map(i => (i.variantId === variantId ? { ...i, quantity } : i))
+    );
+  };
+
+  const handleRemoveItem = (variantId: string) => {
+    setCartItems(prev => prev.filter(i => i.variantId !== variantId));
+  };
+
+  const handleApplyCoupon = async (code: string): Promise<boolean> => {
+    const subtotal = cartItems.reduce((acc, it) => acc + it.unitPriceCents * it.quantity, 0);
+    try {
+      const res = await fetch('/api/v1/coupons/validate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code, subtotalCents: subtotal }),
+      });
+      const data = await res.json();
+      if (data.success && data.data?.valid) {
+        setCouponCode(data.data.code);
+        setDiscountCents(data.data.discountCents);
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  };
+
+  const handleCalculateShipping = async (zipCode: string) => {
+    const subtotal = cartItems.reduce((acc, it) => acc + it.unitPriceCents * it.quantity, 0);
+    try {
+      const res = await fetch('/api/v1/shipping/calculate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ zipCode, itemsSubtotalCents: subtotal }),
+      });
+      const data = await res.json();
+      if (data.success && data.data?.options) {
+        setShippingOptions(data.data.options);
+        const standard = data.data.options.find((o: any) => o.serviceId === 'standard') || data.data.options[0];
+        setShippingService(standard.serviceId);
+        setShippingCents(standard.priceCents);
+      }
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const cartTotalItems = cartItems.reduce((acc, it) => acc + it.quantity, 0);
+  const cartSubtotalCents = cartItems.reduce((acc, it) => acc + it.unitPriceCents * it.quantity, 0);
+
+  const heroBanners = (storeSettings?.heroBanners && storeSettings.heroBanners.filter(b => b.isActive).length > 0)
+    ? storeSettings.heroBanners.filter(b => b.isActive)
+    : [
+        {
+          id: 'banner-1',
+          title: 'Searchy • Nova Coleção',
+          subtitle: 'Design autoral by Edson Grubert em Linho, Alfaiataria & Seda',
+          tag: 'BY EDSON GRUBERT',
+          img: 'https://images.unsplash.com/photo-1490481651871-ab68de25d43d?auto=format&fit=crop&w=1400&q=85',
+          linkCategory: 'vestidos-macacoes',
+          isActive: true,
+        },
+        {
+          id: 'banner-2',
+          title: 'Alta Alfaiataria Brasileira',
+          subtitle: 'Modelagem sofisticada e tecidos nobres com caimento impecável',
+          tag: 'COLEÇÃO AUTORAL',
+          img: 'https://images.unsplash.com/photo-1515886657613-9f3515b0c78f?auto=format&fit=crop&w=1400&q=85',
+          linkCategory: 'calcas-alfaiataria',
+          isActive: true,
+        },
+      ];
+
+  const currentBanner = heroBanners[Math.min(activeBannerIndex, heroBanners.length - 1)] || heroBanners[0];
+
+  const scrollToCatalog = () => {
+    const el = document.getElementById('catalogo-searchy');
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+
+  const filterTabs = [
+    { slug: null, label: 'Todas as peças' },
+    ...(categories && categories.length > 0
+      ? categories.filter(c => c.isActive).map(c => ({ slug: c.slug, label: c.name }))
+      : [
+          { slug: 'vestidos-macacoes', label: 'Vestidos & Macacões' },
+          { slug: 'calcas-alfaiataria', label: 'Alfaiataria' },
+          { slug: 'blusas-camisas', label: 'Camisas & Tops' },
+          { slug: 'casacos-blazers', label: 'Casacos & Blazers' },
+          { slug: 'saias-shorts', label: 'Saias & Shorts' },
+        ]),
+  ];
+
+  return (
+    <div
+      className="min-h-screen text-[#171717] font-sans flex flex-col selection:bg-[#652D3C] selection:text-[#F8F6F1]"
+      style={{
+        backgroundColor: studioLayout.theme.canvasColor,
+        fontFamily: `'${studioLayout.theme.bodyFont}', sans-serif`,
+      }}
+    >
+      {isAdminOpen ? (
+        <Suspense
+          fallback={
+            <div className="min-h-screen bg-[#F8F6F1] flex items-center justify-center p-6">
+              <div className="text-center space-y-2">
+                <p className="font-serif text-2xl tracking-[0.22em] text-[#171717] uppercase">
+                  {storeSettings?.storeName || 'SEARCHY'}
+                </p>
+                <p className="text-xs text-[#5C574F]">Carregando módulo administrativo...</p>
+              </div>
+            </div>
+          }
+        >
+          <AdminDashboard
+            onClose={() => setIsAdminOpen(false)}
+            onStoreUpdated={() => {
+              fetchStoreSettings();
+              fetchCategories();
+              fetchProducts();
+              fetchStorefrontLayout();
+            }}
+          />
+        </Suspense>
+      ) : isCheckoutOpen ? (
+        <CheckoutView
+          onClose={() => setIsCheckoutOpen(false)}
+          items={cartItems}
+          subtotalCents={cartSubtotalCents}
+          discountCents={discountCents}
+          shippingCents={shippingCents}
+          couponCode={couponCode}
+          shippingService={shippingService}
+          onOrderSuccess={() => {
+            setCartItems([]);
+          }}
+        />
+      ) : isOrdersOpen ? (
+        <OrdersView onClose={() => setIsOrdersOpen(false)} />
+      ) : activeTab === 'live' ? (
+        <LiveCommerceView
+          onClose={() => setActiveTab('store')}
+          onAddToCart={handleAddToCart}
+          onBuyNow={handleBuyNow}
+          onOpenProduct={(slug) => handleOpenProduct(slug)}
+          storeSettings={storeSettings}
+          cartCount={cartTotalItems}
+          onOpenCart={() => setIsCartOpen(true)}
+        />
+      ) : isCartOpen || activeTab === 'cart' ? (
+        <CartView
+          onClose={() => {
+            setIsCartOpen(false);
+            if (activeTab === 'cart') setActiveTab('store');
+          }}
+          items={cartItems}
+          onUpdateQuantity={handleUpdateQuantity}
+          onRemoveItem={handleRemoveItem}
+          onProceedToCheckout={() => {
+            setIsCartOpen(false);
+            setIsCheckoutOpen(true);
+          }}
+          couponCode={couponCode}
+          discountCents={discountCents}
+          onApplyCoupon={handleApplyCoupon}
+          shippingCents={shippingCents}
+          onCalculateShipping={handleCalculateShipping}
+          shippingService={shippingService}
+          onSelectShippingService={(service, cents) => {
+            setShippingService(service);
+            setShippingCents(cents);
+          }}
+          shippingOptions={shippingOptions}
+          storeSettings={storeSettings}
+        />
+      ) : selectedProductSlug ? (
+        <ProductDetailPage
+          slug={selectedProductSlug}
+          onBack={handleCloseProduct}
+          onAddToCart={handleAddToCart}
+          onBuyNow={handleBuyNow}
+          onOpenCart={() => setIsCartOpen(true)}
+          cartCount={cartTotalItems}
+          onSelectProduct={(slug) => handleOpenProduct(slug)}
+        />
+      ) : (
+        <>
+          <MobileAppHeader
+            searchQuery={searchQuery}
+            onSearchChange={setSearchQuery}
+            selectedCategory={selectedCategory}
+            onSelectCategory={(slug) => {
+              setSelectedCategory(slug);
+              setActiveTab('store');
+            }}
+            onOpenWishlist={() => setActiveTab('trends')}
+            onOpenLive={() => setActiveTab('live')}
+            onToggleAdmin={() => setIsAdminOpen(!isAdminOpen)}
+            isAdminOpen={isAdminOpen}
+            storeSettings={storeSettings}
+            categories={categories}
+            onOpenCart={() => setIsCartOpen(true)}
+            cartCount={cartTotalItems}
+          />
+
+          <main className="flex-1 pb-16 md:pb-0">
+            {activeTab === 'store' && (
+              <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 sm:pt-6 pb-12">
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+                  {studioLayout.components
+                    .filter((comp) => comp.visible)
+                    .map((comp: StudioComponentConfig) => {
+                      const colSpanClass =
+                        comp.width === '50%' ? 'lg:col-span-6' : 'lg:col-span-12';
+                      const blockStyle: React.CSSProperties = {
+                        backgroundColor: hexToRgba(
+                          comp.style.backgroundColor,
+                          comp.style.backgroundOpacity
+                        ),
+                        color: comp.style.textColor,
+                        borderRadius: `${comp.style.borderRadius}px`,
+                      };
+                      const headingFontStyle: React.CSSProperties = {
+                        fontFamily: `'${studioLayout.theme.headingFont}', serif`,
+                      };
+
+                      if (comp.type === 'hero_banner') {
+                        return (
+                          <section
+                            key={comp.id}
+                            aria-label={comp.name}
+                            className={`${colSpanClass} overflow-hidden border border-[var(--searchy-border)]`}
+                            style={blockStyle}
+                          >
+                            <div
+                              onClick={() => {
+                                if (currentBanner?.linkCategory) {
+                                  setSelectedCategory(currentBanner.linkCategory);
+                                  scrollToCatalog();
+                                }
+                              }}
+                              className="relative aspect-[4/3] sm:aspect-[16/8] w-full bg-[#EDE6DB] overflow-hidden cursor-pointer group"
+                            >
+                              <BoutiqueImage
+                                src={currentBanner.img}
+                                alt={currentBanner.title}
+                                fallbackLabel={currentBanner.title}
+                                priority
+                                className="w-full h-full object-cover object-center transition-transform duration-700 ease-out group-hover:scale-[1.02]"
+                              />
+                              <div className="absolute inset-0 bg-gradient-to-t from-black/35 via-transparent to-transparent pointer-events-none" />
+
+                              {heroBanners.length > 1 && (
+                                <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-2 z-10">
+                                  {heroBanners.map((_, idx) => (
+                                    <button
+                                      key={idx}
+                                      type="button"
+                                      aria-label={`Banner ${idx + 1}`}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setActiveBannerIndex(idx);
+                                      }}
+                                      className={`h-1.5 rounded-full transition-all cursor-pointer ${
+                                        activeBannerIndex === idx
+                                          ? 'w-6 bg-[#F8F6F1]'
+                                          : 'w-1.5 bg-[#F8F6F1]/50'
+                                      }`}
+                                    />
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="px-6 py-8 sm:py-10 text-center">
+                              <p className="text-[11px] uppercase tracking-[0.26em] opacity-80 font-medium mb-2">
+                                {storeSettings?.storeName || 'SEARCHY'} ·{' '}
+                                {storeSettings?.storeSubtitle || 'by Edson Grubert'}
+                              </p>
+                              <h1
+                                className="font-medium tracking-tight max-w-2xl mx-auto"
+                                style={{
+                                  ...headingFontStyle,
+                                  fontSize: 'var(--text-hero)',
+                                  lineHeight: 1.12,
+                                }}
+                              >
+                                {comp.subtitle || 'Essência em cada detalhe.'}
+                              </h1>
+                              <p className="text-xs sm:text-sm opacity-80 mt-2.5 max-w-lg mx-auto">
+                                {storeSettings?.storeTagline ||
+                                  'Design autoral by Edson Grubert. Elegância que permanece.'}
+                              </p>
+                              <div className="mt-5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedCategory(null);
+                                    scrollToCatalog();
+                                  }}
+                                  className="inline-flex items-center gap-2 px-6 py-2.5 text-xs font-medium tracking-wider uppercase border border-current rounded-sm hover:opacity-80 transition-opacity cursor-pointer"
+                                >
+                                  <span>{comp.ctaLabel || 'Conheça a coleção'}</span>
+                                  <ArrowRight className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          </section>
+                        );
+                      }
+
+                      if (comp.type === 'categories') {
+                        return (
+                          <div
+                            key={comp.id}
+                            className={`${colSpanClass} border border-[var(--searchy-border)] overflow-hidden`}
+                            style={blockStyle}
+                          >
+                            <CategoryStories
+                              selectedCategory={selectedCategory}
+                              onSelectCategory={(slug) => {
+                                setSelectedCategory(slug);
+                                scrollToCatalog();
+                              }}
+                              categories={categories}
+                            />
+                          </div>
+                        );
+                      }
+
+                      if (comp.type === 'releases') {
+                        return (
+                          <div
+                            key={comp.id}
+                            className={`${colSpanClass} border border-[var(--searchy-border)] pt-6 overflow-hidden`}
+                            style={blockStyle}
+                          >
+                            <FlashSaleSection
+                              onSelectProduct={(slug) => handleOpenProduct(slug)}
+                            />
+                          </div>
+                        );
+                      }
+
+                      if (comp.type === 'lookbook') {
+                        return (
+                          <section
+                            key={comp.id}
+                            className={`${colSpanClass} border border-[var(--searchy-border)] p-6 sm:p-8 flex flex-col justify-between gap-4`}
+                            style={blockStyle}
+                          >
+                            <div className="space-y-2">
+                              <p className="text-[11px] uppercase tracking-[0.22em] opacity-75 font-medium">
+                                Editorial Searchy
+                              </p>
+                              <h2
+                                className="text-2xl sm:text-3xl font-medium"
+                                style={headingFontStyle}
+                              >
+                                {comp.name}
+                              </h2>
+                              <p className="text-xs sm:text-sm opacity-85 leading-relaxed max-w-md">
+                                {comp.subtitle ||
+                                  'Inspirações em linho, alfaiataria e seda para compor produções atemporais.'}
+                              </p>
+                            </div>
+                            <div>
+                              <button
+                                type="button"
+                                onClick={() => setActiveTab('trends')}
+                                className="inline-flex items-center gap-2 px-5 py-2.5 border border-current text-xs font-medium uppercase tracking-wider rounded-sm hover:opacity-80 transition-opacity cursor-pointer"
+                              >
+                                <span>{comp.ctaLabel || 'Explorar Lookbook'}</span>
+                                <ArrowRight className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </section>
+                        );
+                      }
+
+                      if (comp.type === 'live_commerce') {
+                        return (
+                          <section
+                            key={comp.id}
+                            className={`${colSpanClass} border border-[var(--searchy-border)] p-6 sm:p-8 flex flex-col justify-between gap-5`}
+                            style={blockStyle}
+                          >
+                            <div className="space-y-2 max-w-xl">
+                              <div className="flex items-center gap-2.5 text-xs">
+                                <span className="px-2 py-0.5 bg-[#652D3C] text-[#F8F6F1] font-semibold uppercase tracking-wider rounded-xs">
+                                  Ao Vivo
+                                </span>
+                                <span className="opacity-80">{comp.subtitle || 'Apresentação da nova coleção'}</span>
+                              </div>
+                              <h2
+                                className="text-2xl sm:text-3xl font-medium"
+                                style={headingFontStyle}
+                              >
+                                {comp.name || 'Searchy Live · Linho & Alfaiataria'}
+                              </h2>
+                              <p className="text-xs sm:text-sm opacity-85 leading-relaxed">
+                                Acompanhe os detalhes de caimento e tecidos nobres apresentados ao vivo, com interação direta no chat e condição especial durante a transmissão.
+                              </p>
+                            </div>
+
+                            <div>
+                              <button
+                                type="button"
+                                onClick={() => setActiveTab('live')}
+                                className="shrink-0 inline-flex items-center gap-2 px-6 py-2.5 border border-current text-xs font-medium uppercase tracking-wider rounded-sm hover:opacity-80 transition-opacity cursor-pointer whitespace-nowrap"
+                              >
+                                <Tv className="w-4 h-4" />
+                                <span>{comp.ctaLabel || 'Assistir apresentação'}</span>
+                              </button>
+                            </div>
+                          </section>
+                        );
+                      }
+
+                      if (comp.type === 'editorial_story') {
+                        return (
+                          <section
+                            key={comp.id}
+                            className={`${colSpanClass} border border-[var(--searchy-border)] p-6 sm:p-10 text-center space-y-3`}
+                            style={blockStyle}
+                          >
+                            <p className="text-[11px] uppercase tracking-[0.22em] opacity-75 font-medium">
+                              Searchy · by Edson Grubert
+                            </p>
+                            <h2
+                              className="text-2xl sm:text-3xl font-medium max-w-2xl mx-auto"
+                              style={headingFontStyle}
+                            >
+                              {comp.name}
+                            </h2>
+                            <p className="text-xs sm:text-sm opacity-85 max-w-xl mx-auto leading-relaxed">
+                              {comp.subtitle}
+                            </p>
+                          </section>
+                        );
+                      }
+
+                      // catalog_grid
+                      return (
+                        <section
+                          key={comp.id}
+                          id="catalogo-searchy"
+                          className={`${colSpanClass} border border-[var(--searchy-border)] p-5 sm:p-7`}
+                          style={blockStyle}
+                        >
+                          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6">
+                            <div>
+                              <p className="text-[11px] uppercase tracking-[0.2em] opacity-75 font-medium">
+                                Curadoria Permanente
+                              </p>
+                              <h2
+                                className="font-medium mt-0.5"
+                                style={{
+                                  ...headingFontStyle,
+                                  fontSize: 'var(--text-section)',
+                                }}
+                              >
+                                {comp.name || 'Acervo Searchy'}
+                              </h2>
+                            </div>
+
+                            <div className="flex items-center gap-2 text-xs opacity-80 tabular-nums">
+                              <span>
+                                {products.length} {products.length === 1 ? 'peça' : 'peças'}
+                              </span>
+                              {(selectedCategory || searchQuery) && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSelectedCategory(null);
+                                      setSearchQuery('');
+                                    }}
+                                    className="font-medium underline underline-offset-2 cursor-pointer"
+                                  >
+                                    Limpar filtros
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-4 mb-4">
+                            {filterTabs.map((tab) => {
+                              const isActive = selectedCategory === tab.slug;
+                              return (
+                                <button
+                                  key={tab.slug || 'all'}
+                                  type="button"
+                                  onClick={() => setSelectedCategory(tab.slug)}
+                                  className={`px-3.5 py-2 text-xs font-medium rounded-sm whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                                    isActive
+                                      ? 'bg-[#171717] text-[#F8F6F1]'
+                                      : 'bg-[#EDE6DB]/80 text-[#5C574F] hover:bg-[#EDE6DB] hover:text-[#171717]'
+                                  }`}
+                                >
+                                  {tab.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+
+                          {loading ? (
+                            <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6">
+                              {[1, 2, 3, 4].map((skeleton) => (
+                                <div
+                                  key={skeleton}
+                                  className="bg-[#FFFDF9] border border-[var(--searchy-border)] rounded-sm overflow-hidden"
+                                >
+                                  <div className="aspect-[3/4] w-full skeleton-shimmer" />
+                                  <div className="p-4 space-y-2.5">
+                                    <div className="h-3 w-2/3 skeleton-shimmer rounded-xs" />
+                                    <div className="h-4 w-5/6 skeleton-shimmer rounded-xs" />
+                                    <div className="h-4 w-1/3 skeleton-shimmer rounded-xs mt-2" />
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          ) : fetchError ? (
+                            <div className="bg-[#FFFDF9] border border-[var(--searchy-border)] rounded-sm p-10 text-center text-[#171717]">
+                              <p className="font-serif text-lg mb-1">{fetchError}</p>
+                              <p className="text-xs text-[#5C574F] mb-5">
+                                Verifique sua conexão e tente novamente.
+                              </p>
+                              <button
+                                type="button"
+                                onClick={fetchProducts}
+                                className="px-5 py-2 bg-[#171717] text-[#F8F6F1] text-xs font-medium uppercase tracking-wider rounded-sm cursor-pointer hover:bg-[#652D3C] transition-colors"
+                              >
+                                Tentar novamente
+                              </button>
+                            </div>
+                          ) : products.length === 0 ? (
+                            <div className="bg-[#FFFDF9] border border-[var(--searchy-border)] rounded-sm p-10 text-center text-[#171717]">
+                              <p className="font-serif text-lg mb-1">Nenhuma peça encontrada</p>
+                              <p className="text-xs text-[#5C574F] mb-5">
+                                Explore outras categorias ou limpe sua busca para ver toda a coleção.
+                              </p>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedCategory(null);
+                                  setSearchQuery('');
+                                }}
+                                className="px-5 py-2 bg-[#171717] text-[#F8F6F1] text-xs font-medium uppercase tracking-wider rounded-sm cursor-pointer hover:bg-[#652D3C] transition-colors"
+                              >
+                                Ver toda a coleção
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6">
+                              {products.map((product) => (
+                                <MobileProductCard
+                                  key={product.id}
+                                  product={product}
+                                  onSelect={(slug) => handleOpenProduct(slug)}
+                                />
+                              ))}
+                            </div>
+                          )}
+                        </section>
+                      );
+                    })}
+                </div>
+              </div>
+            )}
+
+            {activeTab === 'categories' && (
+              <CategoryBrowserView
+                products={products}
+                onSelectProduct={(slug) => handleOpenProduct(slug)}
+                categories={categories}
+              />
+            )}
+
+            {activeTab === 'trends' && (
+              <TrendsLookbookView onSelectProduct={(slug) => handleOpenProduct(slug)} />
+            )}
+
+            {activeTab === 'profile' && (
+              <UserProfileView
+                onOpenOrders={() => setIsOrdersOpen(true)}
+                onToggleAdmin={() => setIsAdminOpen(!isAdminOpen)}
+                isAdminOpen={isAdminOpen}
+                onSelectProduct={(slug) => handleOpenProduct(slug)}
+              />
+            )}
+          </main>
+
+          {/* Rodapé Editorial Boutique */}
+          <footer className="bg-[#171717] text-[#F8F6F1] border-t border-[var(--searchy-border)] pb-16 md:pb-0">
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 grid grid-cols-1 md:grid-cols-3 gap-8 items-start">
+              <div>
+                <p className="font-serif text-2xl tracking-[0.24em] uppercase text-[#F8F6F1]">
+                  {storeSettings?.storeName || 'SEARCHY'}
+                </p>
+                <p className="font-serif italic text-sm text-[#D8CBBB] mt-1">
+                  {storeSettings?.storeSubtitle || 'by Edson Grubert'}
+                </p>
+                <div className="w-12 h-px bg-[#A58B64] my-4" />
+                <p className="text-xs text-[#D8CBBB]/80">
+                  Moda autoral · Identidade · Elegância
+                </p>
+              </div>
+
+              <div className="space-y-2 text-xs">
+                <p className="uppercase tracking-widest text-[#A58B64] font-medium mb-3">
+                  Navegação
+                </p>
+                <div className="flex flex-col items-start gap-2 text-[#F8F6F1]/85">
+                  <button onClick={() => setActiveTab('store')} className="hover:text-[#D8CBBB] cursor-pointer">
+                    Coleção Principal
+                  </button>
+                  <button onClick={() => setActiveTab('trends')} className="hover:text-[#D8CBBB] cursor-pointer">
+                    Lookbook & Tendências
+                  </button>
+                  <button onClick={() => setActiveTab('live')} className="hover:text-[#D8CBBB] cursor-pointer">
+                    Searchy Live
+                  </button>
+                  <button onClick={() => setIsOrdersOpen(true)} className="hover:text-[#D8CBBB] cursor-pointer">
+                    Meus Pedidos
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-2 text-xs text-[#D8CBBB]/90">
+                <p className="uppercase tracking-widest text-[#A58B64] font-medium mb-3">
+                  Atelier & Contato
+                </p>
+                <p>{storeSettings?.contact?.address || 'Jardins, São Paulo - SP'}</p>
+                <p>{storeSettings?.contact?.email || 'contato@searchygrubert.com.br'}</p>
+                <p>{storeSettings?.contact?.instagram || '@searchy.edsongrubert'}</p>
+                <p className="text-[11px] text-[#D8CBBB]/60 pt-2">
+                  CNPJ {storeSettings?.contact?.cnpj || '48.912.345/0001-88'}
+                </p>
+              </div>
+            </div>
+          </footer>
+
+          <MobileBottomNav
+            activeTab={activeTab}
+            onTabChange={(tab) => {
+              if (tab === 'cart') {
+                setIsCartOpen(true);
+              } else {
+                setActiveTab(tab);
+              }
+            }}
+            cartCount={cartTotalItems}
+          />
+        </>
+      )}
+    </div>
+  );
+}

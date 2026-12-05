@@ -1,0 +1,1250 @@
+# **Análise de requisitos — Audácia, by Graziela Fortes**
+
+**Projeto:** E-commerce D2C de moda autoral\
+**Base:** Código-fonte desenvolvido no Google AI Studio com Gemini\
+**Objetivo:** Evolução funcional, visual, administrativa e arquitetural da plataforma.
+
+## **1. Visão do projeto**
+
+A Audácia deve evoluir para uma plataforma própria de comércio eletrônico de moda feminina, com identidade autoral, experiência de compra sofisticada e ampla autonomia administrativa.
+
+Analisando o código enviado, identifiquei que o projeto já vai além de uma loja virtual convencional. Ele reúne comércio eletrônico, gestão de produtos, tendências de moda, ofertas relâmpago e vendas por transmissões ao vivo, incluindo interação com clientes.
+
+Minha proposta é consolidar quatro pilares:
+
+**Audácia Store**
+
+Experiência de compra moderna, elegante e rápida.
+
+**Audácia Studio**
+
+Editor visual para personalizar praticamente toda a loja sem programação.
+
+**Audácia Live**
+
+Apresentação de coleções e comercialização de produtos ao vivo.
+
+**Audácia Management**
+
+Gestão de catálogo, estoque, pedidos, clientes e resultados comerciais.
+
+Esses nomes representam módulos internos da mesma aplicação, não quatro sistemas independentes.
+
+O grande diferencial que proponho é que **a proprietária não precise recorrer a um programador ou a uma inteligência artificial toda vez que desejar modificar a aparência, a disposição ou o conteúdo da loja.**
+
+## **2. Diagnóstico do sistema existente**
+
+O código possui uma estrutura tecnológica interessante e que deve ser aproveitada. Utiliza React, TypeScript, Tailwind CSS, Motion, Express, Zod e uma arquitetura de monólito modular, além de uma estrutura SQL projetada para PostgreSQL 16.&#x20;
+
+allcode.md
+
+
+
+### **2.1. Inventário funcional**
+
+| Funcionalidade                     | Situação identificada no código              |
+| ---------------------------------- | -------------------------------------------- |
+| Página inicial da loja             | Existente                                    |
+| Banners configuráveis              | Existente                                    |
+| Categorias de produtos             | Existente                                    |
+| Categorias em formato Stories      | Existente                                    |
+| Pesquisa de produtos               | Existente                                    |
+| Página individual do produto       | Existente                                    |
+| Variações de cores e tamanhos      | Existente                                    |
+| Tabela de medidas                  | Existente                                    |
+| Carrinho de compras                | Existente                                    |
+| Persistência local do carrinho     | Existente                                    |
+| Checkout                           | Existente                                    |
+| Cupons de desconto                 | Existente                                    |
+| Ofertas relâmpago                  | Existente                                    |
+| Cálculo de frete                   | Parcial                                      |
+| Pagamento PIX e cartão             | Simulado                                     |
+| Histórico de pedidos               | Existente com dados de demonstração          |
+| Trocas e devoluções                | Parcial                                      |
+| Perfil do cliente                  | Demonstrativo                                |
+| Tendências e Lookbook              | Existente                                    |
+| Live Commerce                      | Parcial                                      |
+| Chat durante transmissões          | Existente no protótipo                       |
+| Destaque de produtos durante lives | Existente                                    |
+| Administração de produtos          | Existente                                    |
+| Administração de categorias        | Existente                                    |
+| Administração de estoque           | Existente                                    |
+| Administração de cupons            | Existente                                    |
+| Administração de pedidos           | Existente                                    |
+| Indicadores administrativos        | Existente no protótipo                       |
+| Configurações da loja              | Existente                                    |
+| Estrutura SQL PostgreSQL           | Definida, não integrada à persistência atual |
+| Autenticação real                  | Não identificada                             |
+| Editor visual completo             | Novo requisito                               |
+| Versionamento do layout            | Novo requisito                               |
+
+### **2.2. Problemas críticos identificados**
+
+Existe uma diferença importante entre o que o sistema apresenta visualmente e aquilo que efetivamente está preparado para executar em produção.
+
+- O banco utilizado pela aplicação é uma classe `InMemoryDatabase`. Existe um schema PostgreSQL, mas isso não significa que a aplicação esteja persistindo seus dados nesse banco.
+- O pagamento possui uma rota de confirmação simulada.
+- Existem identificadores fixos de administrador e cliente no backend.
+- A área de Live Commerce contém espectadores, curtidas, mensagens e outros dados iniciais fictícios.
+- A administração já permite modificar determinadas configurações, mas ainda não funciona como um editor visual completo.
+- A configuração de infraestrutura contém credenciais de exemplo que precisam ser substituídas antes de qualquer implantação pública.
+- Algumas características visuais se aproximam de marketplaces como Shein e Shopee, enquanto a identidade da Audácia favorece uma apresentação mais autoral e exclusiva.
+
+Portanto, não recomendo reconstruir tudo, mas também não classificaria o projeto como pronto para comercialização real. É uma base funcional de desenvolvimento que precisa ser consolidada.
+
+## **3. Nova identidade visual**
+
+A loja precisa transmitir a sensação de estar entrando em uma boutique de moda autoral, e não em um marketplace genérico.
+
+O produto deve ser o protagonista. A tecnologia deve melhorar a experiência sem chamar mais atenção do que as peças comercializadas.
+
+[ÉRRA ATELIER – Luxury Fashion E-commerce, Branding, Web Design by Olga | Shade ® on Dribbble](https://images.openai.com/static-rsc-4/DmWK9JOhqSBID-BQVeP8g7-7kN8gUaFWvLA0ElpXmzwSpmdT0QvOP3H3E4FGnnzt33QKdyusjnSG42vCi4mFxLxh1OkAidE9I9ukfvsxsqFT2TjY3yMTxMKxrabgP8yj9v0UseAbPwESt3PpNVOVvG5awd2x6r2XMsebcMKcMVU?purpose=inline)
+
+[The best fashion websites online for luxury brands — Lionsorbet](https://images.openai.com/static-rsc-4/Ksw2llvsw8FyIKQtltVLsTqEXrVkVlHRMKwU0YRwuapV2lTC_MCbprYOCk_lfpyMXBiJtvqDf9Qw-MkrH8i6JfhJHP1-F8Lr-EnfWxrpvN9xn1cFaTAXXi6HlcupBnOAA9NMh7aaLNWeLUQb-176nDWoAv1ZkyeOU5b7m02xTew?purpose=inline)
+
+[NOIRE - Luxury Fashion E-Commerce Experience :: Behance](https://images.openai.com/static-rsc-4/nQOXkO7nWoWoKo_LSH4K1RE2x20W3Azx1Pdoe6hXPDG4kbc6Sp_wVmWq2scKzQNcx9myKGpzMsd1swv4b6hAGYxbbasFj8VwMX5L3G9f-oeKJyd6CbqyI5tJEmFuJG5q-WB1fQl0Epx6yNcr47tow4soa6wj1MJ35kMOXOcUCyQ?purpose=inline)
+
+18
+
+Referências conceituais para a evolução visual, não imagens do site existente.
+
+### **3.1. Identidade inicial sugerida**
+
+Ônix
+
+\#171717
+
+Marfim
+
+\#F8F6F1
+
+Areia
+
+\#D8CBBB
+
+Champagne
+
+\#A58B64
+
+Bordô
+
+\#652D3C
+
+Moda autoral · Identidade · Elegância
+
+A paleta é uma sugestão inicial. Todas essas cores deverão ser configuráveis pelo administrador, inclusive a tipografia e a disposição da marca.
+
+### **3.2. Tecnologias e recursos de apresentação**
+
+Não considero necessário trocar o React ou instalar dezenas de bibliotecas para alcançar um resultado moderno. Boa parte das melhorias pode ser implementada sobre a estrutura existente.
+
+| Recurso                | Aplicação                                          |
+| ---------------------- | -------------------------------------------------- |
+| CSS Grid               | Organização dinâmica de seções                     |
+| Bento Grid             | Vitrines editoriais assimétricas                   |
+| CSS Custom Properties  | Cores, opacidade e temas dinâmicos                 |
+| Container Queries      | Componentes adaptáveis ao espaço disponível        |
+| Fluid Typography       | Tamanho de textos proporcional à tela              |
+| Motion                 | Transições suaves e reorganização visual           |
+| View Transitions API   | Transições entre páginas compatíveis, com fallback |
+| Glassmorphism seletivo | Menus e sobreposições discretas                    |
+| Skeleton Loading       | Carregamento visual sem saltos                     |
+| Microinterações        | Respostas visuais a cliques e ações                |
+| Lazy Loading           | Carregamento de imagens sob demanda                |
+| WebP e AVIF            | Imagens de qualidade com menor consumo             |
+| Scroll Snap            | Galerias e carrosséis fluidos                      |
+| Design Tokens          | Padronização visual centralizada                   |
+
+Não utilizaria animações excessivas, efeitos neon, partículas, fundos animados permanentes, vídeos automáticos pesados ou transparências que prejudiquem a leitura.
+
+A sofisticação deve vir principalmente da composição, das fotografias, da tipografia, dos espaços e das transições discretas.
+
+## **4. Audácia Studio — Editor visual administrativo**
+
+Este seria um dos principais diferenciais do projeto e um requisito estrutural, não apenas uma funcionalidade adicional.
+
+A ideia é transformar o site em uma composição de componentes administráveis, semelhante ao conceito de edição visual de plataformas como Webflow, Shopify e WordPress, mas construído especificamente para as necessidades da Audácia.
+
+### **4.1. Demonstração interativa do conceito**
+
+Criei abaixo uma pequena demonstração interativa do comportamento que proponho. Você pode selecionar os componentes, alterar cores, opacidade, largura, visibilidade e mudar suas posições.
+
+## **Audácia Studio**
+
+&#x20;Desfazer
+
+DesktopCelular
+
+### **A U D Á C I A**
+
+#### **Estrutura da página**
+
+1.Banner principal2.Categorias3.Lançamentos4.Lookbook5.Live Commerce
+
+### **Editar: Lookbook**
+
+Posição 4
+
+Cor de fundo
+
+Opacidade do fundo
+
+100%
+
+Largura do componente
+
+50%100%
+
+Componente visível na loja
+
+Restaurar layout originalDemonstração conceitual. As alterações nesta prévia não modificam o site original.
+
+### **4.2. Requisitos funcionais do editor visual**
+
+| ID       | Requisito                                                                   |
+| -------- | --------------------------------------------------------------------------- |
+| RF-ED001 | Ativar modo de edição diretamente na loja                                   |
+| RF-ED002 | Selecionar um componente clicando sobre ele                                 |
+| RF-ED003 | Arrastar e soltar componentes                                               |
+| RF-ED004 | Mover componentes para cima, baixo, esquerda e direita, respeitando a grade |
+| RF-ED005 | Alterar largura, altura e proporção                                         |
+| RF-ED006 | Alterar cores de fundo e texto                                              |
+| RF-ED007 | Alterar opacidade de fundos e sobreposições                                 |
+| RF-ED008 | Configurar bordas, arredondamento e sombras                                 |
+| RF-ED009 | Configurar margens e espaçamentos internos                                  |
+| RF-ED010 | Configurar fontes, tamanhos, pesos e alinhamentos                           |
+| RF-ED011 | Ocultar componentes sem excluí-los                                          |
+| RF-ED012 | Duplicar componentes                                                        |
+| RF-ED013 | Adicionar componentes de uma biblioteca                                     |
+| RF-ED014 | Substituir imagens, textos e links                                          |
+| RF-ED015 | Configurar gradientes e sobreposições                                       |
+| RF-ED016 | Visualizar versões desktop, tablet e celular                                |
+| RF-ED017 | Configurar propriedades responsivas                                         |
+| RF-ED018 | Desfazer e refazer alterações                                               |
+| RF-ED019 | Salvar alterações como rascunho                                             |
+| RF-ED020 | Publicar alterações em conjunto                                             |
+| RF-ED021 | Restaurar versões anteriores                                                |
+| RF-ED022 | Restaurar propriedades individuais                                          |
+| RF-ED023 | Exportar e importar configurações de layout                                 |
+| RF-ED024 | Agendar publicação de layouts                                               |
+| RF-ED025 | Registrar autor e horário das alterações                                    |
+| RF-ED026 | Bloquear componentes estruturais protegidos                                 |
+| RF-ED027 | Aplicar temas globais                                                       |
+| RF-ED028 | Validar contraste e responsividade antes da publicação                      |
+| RF-ED029 | Reorganizar componentes utilizando teclado e botões                         |
+| RF-ED030 | Editar conteúdo textual diretamente na prévia                               |
+
+### **4.3. O conceito de componentes inteligentes**
+
+Não quero que o editor trabalhe simplesmente com DIVs HTML soltas. Cada componente deve conhecer sua finalidade, propriedades e limites.
+
+Por exemplo, uma vitrine de produtos não deve armazenar manualmente o preço de cada roupa. Ela deve consultar o catálogo atualizado.
+
+Um componente de ofertas deve conhecer o período de validade das promoções.
+
+Um componente de Live Commerce deve saber se existe uma transmissão ativa e poder desaparecer automaticamente quando não houver nenhuma.
+
+Assim, o administrador terá liberdade visual sem comprometer as regras comerciais.
+
+### **4.4. Biblioteca inicial de componentes**
+
+Banner principal
+
+Carrossel de imagens
+
+Vitrine de produtos
+
+Categorias
+
+Ofertas relâmpago
+
+Novas coleções
+
+Lookbook editorial
+
+Live Commerce
+
+Contagem regressiva
+
+Benefícios e frete
+
+Avaliações reais
+
+Contato e WhatsApp
+
+Redes sociais
+
+Texto editorial
+
+Newsletter
+
+Imagem e texto
+
+Separador
+
+Rodapé
+
+Barra de anúncios
+
+Produtos favoritos
+
+### **4.5. Edição sem afetar a loja em funcionamento**
+
+**Administrador**
+
+Edita os componentes visualmente
+
+**Versão de rascunho**
+
+Alterações invisíveis aos clientes
+
+**Pré-visualização e validação**
+
+Desktop · Tablet · Celular
+
+**Publicação**
+
+Nova versão disponível na loja
+
+**Histórico de versões**
+
+Possibilidade de retornar ao layout anterior
+
+Imagine preparar toda uma campanha de Dia das Mães, incluindo cores, banners, produtos e textos, sem alterar a loja que os clientes estão visualizando. Quando chegar a data escolhida, a nova composição poderá ser publicada.
+
+Esse recurso evita que uma edição administrativa interrompa vendas ou apresente conteúdos incompletos.
+
+### **4.6. Limites da edição**
+
+A liberdade visual não deverá permitir que o administrador acidentalmente elimine informações obrigatórias do checkout, altere regras de segurança, insira scripts arbitrários ou modifique diretamente valores de pedidos.
+
+Todo o conteúdo visual será configurável dentro das propriedades permitidas para cada componente. Isso torna o sistema flexível sem transformá-lo em um editor de código inseguro.
+
+## **5. Audácia Store — Experiência do cliente**
+
+### **5.1. Página inicial**
+
+A página inicial deverá ser inteiramente modular. Sua configuração padrão será entregue pronta, mas nenhum componente editorial deverá possuir posição permanentemente fixa no código.
+
+Conheça a nova coleção Audácia
+
+## **A U D Á C I A**
+
+[Umahanova: Timeless Elegance and Sophistication.](https://images.openai.com/static-rsc-4/_c5AapkfVQxDalgvMic-fepeV99n1mjD_YCSFEMlm16I49eUK2asDWxdzbeYbGtvJivaT3Gqb_4k70IY36K2bkH6W7rdDG6ifwhn1omK2cceLaV9RS_t5YhtIb-2bwrPTdwNdTIHgLJwv9xu3Neo3Pogz1vN5ev00OpFa3t-IPs?purpose=inline)
+
+[umahanova.com](https://umahanova.com/?utm_source=chatgpt.com)
+
+# **Essência em cada detalhe.**
+
+Design autoral. Elegância que permanece.
+
+Conheça a coleção
+
+[Colette Hourglass Blazer - Beige – The Frankie Shop](https://images.openai.com/static-rsc-4/uTl2X9q7AEsJNSGlw2toyrjCfKSh_fuqHcgQ81C13xh_hV8NqyJnuWc5XoYkiZrwszuyy1JqL_nYCI2KLy09rmZKkq49dfWuScqSc3eAWBNuSyvqVTF4qBX6aPT6AM0iydSSZfy_GhV4NViblh17gFu7tIivRNYOjmjOmn5KriY?purpose=inline)
+
+Alfaiataria
+
+[Square Neck Puff Sleeve Linen Midi Dress | Premium European Linen                      – Kuttons](https://images.openai.com/static-rsc-4/AmbByiOs4GfqW3lFTiM3Uf9D0hhrehJs0rAc3rLWQ6hPgUojx2BqGIEYofAIxEAmZcrKYwkHvoDwG0mgDNEt7x6TaE5Uly3HfsR1fWcqTpjKajURwcibz50vF6F4LsZSRfNXiQs4JKKAyzT1COX-_OiRkYGMuFsxHPSqKR8p6xw?purpose=inline)
+
+Vestidos
+
+[LILYSILK Official site – Premium Silk Fashion Apparels, Luxurious Silk Beddings & Accessories.](https://images.openai.com/static-rsc-4/b2gdLb81eheum-YxbpTDACaYiJj8cHuA3vKX0SmD7_oGqNN5T4DzleaczkYru1xXKx0kf0NLCdmxLOv0QsHAdi9uN2wG3z-xvzZw5HOHkzmj9hNC_QjDomsoYC9Xuo-WHUzVBAq6D_s0LHXyak65-Wl3svyGCn2chu9Qkjxtm7o?purpose=inline)
+
+Essenciais
+
+## **Novidades da coleção**
+
+Peças para todos os seus momentos.
+
+[Beigefarbener Leinen Damenanzug: Zweireihiges Sakko, weit geschnittene Hose - Etsy Schweiz](https://images.openai.com/static-rsc-4/cLZ2i8tVxKDsODe5ZdcOSd0E9Heb1WR0O8ANm09gnNfJPHFxyJB25az1PD1gQLutKuW66WVtInaam1WX6iJgla_W66cYIUVspmxfvswRiYwNj7G6tS3okK_-nZkdJUcYIFY7SaUZ4QQW8NJ0SyPg6P8FqDZRdgPi7fOlCgJXe4Y?purpose=inline)
+
+Alfaiataria em Linho
+
+Conheça a peça
+
+[avouavou 아보아보](https://images.openai.com/static-rsc-4/y-kD80hEtcx_xySclMCTdRnFqWofHEJZQcGhAsiLUE0LIS7gR-wdnh_Vcl3zJvW0CZmDGG_FY8Nd5vkfdacbGMMY7Q4KjfDUuvvXRXkf5s2AcDVB5wI7PetGqBhepWklv1N7bihrevV7ueG5b9X-d7tl1obmHgC1O50WCNPxsIA?purpose=inline)
+
+Coleção Autoral
+
+Conheça a peça
+
+Loja
+
+Categorias
+
+Tendências
+
+Sacola
+
+Perfil
+
+Composição visual conceitual da nova página inicial, preservando a navegação mobile existente.
+
+### **5.2. Navegação, pesquisa e catálogo**
+
+| ID       | Requisito                                         | Situação  |
+| -------- | ------------------------------------------------- | --------- |
+| RF-LO001 | Navegação principal por cinco abas no celular     | Existente |
+| RF-LO002 | Navegação específica para desktop                 | Melhorar  |
+| RF-LO003 | Categorias hierárquicas                           | Existente |
+| RF-LO004 | Categorias em formato Stories                     | Existente |
+| RF-LO005 | Pesquisa por nome e categoria                     | Existente |
+| RF-LO006 | Sugestões durante a digitação                     | Novo      |
+| RF-LO007 | Pesquisa tolerante a erros e acentos              | Novo      |
+| RF-LO008 | Filtros por cor, tamanho, preço e disponibilidade | Melhorar  |
+| RF-LO009 | Ordenação por preço, novidades e popularidade     | Melhorar  |
+| RF-LO010 | Histórico de pesquisas recentes                   | Novo      |
+| RF-LO011 | Lista de produtos favoritos                       | Novo      |
+| RF-LO012 | Compartilhamento de produtos por link             | Melhorar  |
+| RF-LO013 | URLs individuais amigáveis                        | Melhorar  |
+| RF-LO014 | Paginação ou carregamento progressivo             | Novo      |
+| RF-LO015 | Preservar filtros ao retornar de um produto       | Novo      |
+| RF-LO016 | Exibir produtos semelhantes                       | Melhorar  |
+| RF-LO017 | Aviso de reposição de estoque                     | Novo      |
+| RF-LO018 | Vitrines configuráveis por coleção                | Novo      |
+
+### **5.3. Página individual do produto**
+
+[Rouperie - Moda para a vida real](https://images.openai.com/static-rsc-4/eTixRfVtre7zmBd3wz_7CTcsMpaFYqtq0ZO8qC7yrhIl-WIkgmC7atxX_R29bnR3-TzNai3M99jcYEjRTg-noPaKUE0l68XFy7_vbQxoSaU_F52xbSPsXipxpbrO3oDXKsKRr12CdiEk5nwd_nHjIMA3_J-dT_bk1E2ylMH_8WE?purpose=inline)
+
+COLEÇÃO AUTORAL
+
+# **Blazer em Linho**
+
+Alfaiataria contemporânea
+
+Cores disponíveis
+
+Selecione o tamanho
+
+PP
+
+P
+
+M
+
+G
+
+GG
+
+Guia de medidas
+
+Adicionar à sacola
+
+Composição · Caimento · Cuidados
+
+A página do produto deve explorar uma vantagem competitiva específica do segmento de moda: reduzir a insegurança sobre tamanho, tecido e caimento.
+
+| ID       | Requisito                                       | Situação              |
+| -------- | ----------------------------------------------- | --------------------- |
+| RF-PR001 | Galeria de fotografias                          | Existente             |
+| RF-PR002 | Ampliação e zoom das imagens                    | Melhorar              |
+| RF-PR003 | Seleção de cor e tamanho                        | Existente             |
+| RF-PR004 | Estoque individual por variante                 | Existente, em memória |
+| RF-PR005 | Fotografias específicas por cor                 | Melhorar              |
+| RF-PR006 | Guia de medidas por categoria                   | Existente             |
+| RF-PR007 | Composição dos tecidos                          | Existente             |
+| RF-PR008 | Instruções de conservação                       | Existente             |
+| RF-PR009 | Avaliações de compradores                       | Parcial               |
+| RF-PR010 | Avaliação específica de caimento                | Existente no modelo   |
+| RF-PR011 | Vídeo curto demonstrando a peça                 | Novo                  |
+| RF-PR012 | Informações sobre tamanho utilizado pela modelo | Novo                  |
+| RF-PR013 | Sugestões de combinação de peças                | Novo                  |
+| RF-PR014 | Compra direta                                   | Existente             |
+| RF-PR015 | Cálculo de frete na página                      | Melhorar              |
+| RF-PR016 | Botão de compra fixo no celular                 | Melhorar              |
+| RF-PR017 | Desabilitar variantes indisponíveis             | Consolidar            |
+
+Uma funcionalidade especialmente interessante é o **Complete o Look**. Ao visualizar uma calça, a cliente poderá conhecer a camisa, o blazer ou os acessórios que compõem aquele visual e adicionar cada peça separadamente à sacola.
+
+Isso agrega valor comercial sem exigir inteligência artificial ou serviços externos.
+
+## **6. Carrinho, checkout e pagamentos**
+
+A estrutura existente deverá ser mantida e consolidada, substituindo as simulações por operações reais.
+
+| ID       | Requisito                                                    |
+| -------- | ------------------------------------------------------------ |
+| RF-CO001 | Adicionar e remover produtos do carrinho                     |
+| RF-CO002 | Alterar quantidades                                          |
+| RF-CO003 | Preservar carrinho entre visitas                             |
+| RF-CO004 | Sincronizar carrinho do cliente autenticado                  |
+| RF-CO005 | Validar preço e estoque no servidor                          |
+| RF-CO006 | Aplicar e remover cupons                                     |
+| RF-CO007 | Revalidar cupons após mudanças no carrinho                   |
+| RF-CO008 | Calcular frete por CEP e características do pedido           |
+| RF-CO009 | Exibir condições para frete grátis                           |
+| RF-CO010 | Cadastrar e selecionar endereços                             |
+| RF-CO011 | Permitir compra como visitante                               |
+| RF-CO012 | Realizar pagamento via PIX                                   |
+| RF-CO013 | Realizar pagamento via cartão                                |
+| RF-CO014 | Exibir condições de parcelamento                             |
+| RF-CO015 | Reservar estoque durante pagamento                           |
+| RF-CO016 | Liberar reservas expiradas                                   |
+| RF-CO017 | Confirmar pagamento por comunicação autenticada do gateway   |
+| RF-CO018 | Impedir pedidos duplicados                                   |
+| RF-CO019 | Permitir nova tentativa de pagamento                         |
+| RF-CO020 | Apresentar confirmação e acompanhamento do pedido            |
+| RF-CO021 | Permitir cancelamento e reembolso conforme regras aplicáveis |
+
+### **6.1. Fluxo comercial**
+
+**Sacola**
+
+Produtos, quantidades e descontos
+
+**Identificação e endereço**
+
+Dados necessários para a entrega
+
+**Entrega**
+
+Frete e prazo disponíveis
+
+**Pagamento**
+
+PIX ou cartão
+
+**Confirmação**
+
+Validação pelo servidor
+
+**Acompanhamento**
+
+Separação, envio e entrega
+
+O checkout deve ser objetivo. Não deve conter elementos decorativos que desviem a atenção ou dificultem a conclusão da compra.
+
+## **7. Audácia Live — Comércio ao vivo**
+
+Esta é uma das funcionalidades mais interessantes encontradas no projeto atual. Já existem rotas e componentes para vídeo do YouTube, mensagens, reações, destaque de produtos, descontos e atualização de informações via SSE.&#x20;
+
+allcode.md
+
+
+
+Eu manteria esse recurso, aprimorando sua identidade e eliminando todos os dados fictícios da operação real.
+
+[TikTok Shop Nederland: Shop direct jouw droomgarderobe](https://images.openai.com/static-rsc-4/nwiolwrugzPnE_0lt-ckJJLIJ0BbyX1b-Eg_FvW0_uMYN05l0bUvNhyYM5xeiFOw0T8wgGSA3qK5MkrfycfyV4Vov8SOy2dDHGtTpb_aYR87sGGe2TrgQKZEa-CQtdNBrNypdQfA_uLWbjlsM-HUuQc2o0hoJBKWTQtBodZyn2s?purpose=inline)
+
+[ilovemode.nl](https://www.ilovemode.nl/blog/de-perfecte-garderobe-samenstellen-dankzij-tiktok-shop-nederland/?utm_source=chatgpt.com)
+
+AO VIVO
+
+Apresentação da nova coleção
+
+[Amaretta  – ELENA LUKA](https://images.openai.com/static-rsc-4/GMo8YQVA0srDY2vhlfNEIua32yZGt_84JyAyPSBYjTPLd46sY8DS8_PZBLTWLVXiH_ZbmtKSqx2WKLObjbphLjuzA-jXXBKyF5cpSyK5kgq07Xt11psQvVGA9phTmUuDYot6E8-XWDJ9Wim7uhsNC872Vr65_U_kKmGwIS9HutU?purpose=inline)
+
+PEÇA EM DESTAQUE
+
+**Vestido em Linho**
+
+Selecione sua cor e tamanho
+
+Conhecer a peça
+
+Chat da apresentação
+
+As clientes poderão conversar com a apresentadora enquanto acompanham a coleção.
+
+### **Requisitos funcionais**
+
+| ID       | Requisito                                                               |
+| -------- | ----------------------------------------------------------------------- |
+| RF-LV001 | Criar e agendar transmissões                                            |
+| RF-LV002 | Integrar vídeo do YouTube                                               |
+| RF-LV003 | Iniciar e encerrar sessões                                              |
+| RF-LV004 | Destacar produtos durante apresentações                                 |
+| RF-LV005 | Atualizar produtos em tempo real                                        |
+| RF-LV006 | Disponibilizar descontos exclusivos temporários                         |
+| RF-LV007 | Adicionar produtos ao carrinho sem abandonar a live                     |
+| RF-LV008 | Permitir chat em tempo real                                             |
+| RF-LV009 | Moderar mensagens e participantes                                       |
+| RF-LV010 | Fixar mensagens da apresentadora                                        |
+| RF-LV011 | Receber reações dos espectadores                                        |
+| RF-LV012 | Contabilizar espectadores reais da experiência                          |
+| RF-LV013 | Notificar clientes sobre transmissões agendadas, mediante autorização   |
+| RF-LV014 | Disponibilizar gravações anteriores                                     |
+| RF-LV015 | Apresentar produtos relacionados às gravações                           |
+| RF-LV016 | Registrar indicadores de vendas originadas durante a live               |
+| RF-LV017 | Reconectar sessões automaticamente                                      |
+| RF-LV018 | Exibir vídeo em miniatura dentro do site, quando tecnicamente suportado |
+
+A cliente poderá continuar acompanhando a apresentação enquanto navega pelo catálogo. O checkout deverá preservar o carrinho e permitir retornar facilmente à transmissão.
+
+O desconto da live será uma regra comercial controlada pelo servidor, e não apenas um valor visual alterado no frontend.
+
+## **8. Lookbook e conteúdo editorial**
+
+O projeto já possui uma área de tendências e Lookbook, mas os conteúdos encontrados no componente são definidos diretamente no código.
+
+Minha proposta é transformar essa área em um pequeno sistema de publicação editorial.
+
+[Set Wear  – Jin Hayari](https://images.openai.com/static-rsc-4/FJjXJo-WXNMTyftfjDzswfc9JW0r2juCso769nzDxHgNrSilya-AC20OOAddp2fuW37rFHXA-cH5JpQ-JSnaEYIxyFZGYxNCj6VXi_Z6fP7NDf7HYbP4olSSiR4It55uJ48IkMU2PsyuJrHqjsspVW5iE3KhXuY6vagSpYeSLFc?purpose=inline)
+
+**Minimalismo urbano**
+
+Explore as peças deste look.
+
+[Long Cape La Dune](https://images.openai.com/static-rsc-4/MCNQM6qiBSWM1NdPMBfTWiwGtyVQoK1qofacrCHbmh6rZYpptVLxyV6HpM0OGxAu6OmDdgjd1Uk48XQHfAYQzoSb8V_fsrkK4BGSeaQc1spMzwjzQjGrDQg0lQ90gPCL5hqB8MXaHcN2lbr0DuiaqfR9g6dljB-EIww5ALzrHkQ?purpose=inline)
+
+**Elegância natural**
+
+Conheça a composição.
+
+| ID       | Requisito                                            |
+| -------- | ---------------------------------------------------- |
+| RF-LK001 | Criar publicações editoriais                         |
+| RF-LK002 | Associar múltiplos produtos a uma fotografia         |
+| RF-LK003 | Inserir pontos clicáveis sobre as peças fotografadas |
+| RF-LK004 | Criar coleções temáticas                             |
+| RF-LK005 | Configurar textos, imagens e vídeos                  |
+| RF-LK006 | Agendar publicação                                   |
+| RF-LK007 | Compartilhar publicações                             |
+| RF-LK008 | Exibir preços atualizados pelo catálogo              |
+| RF-LK009 | Criar vitrines a partir de um Lookbook               |
+| RF-LK010 | Arquivar publicações antigas                         |
+
+Dessa forma, uma fotografia de moda pode se tornar uma vitrine interativa. Ao clicar sobre uma peça da composição, a cliente consegue acessar o respectivo produto.
+
+## **9. Área do cliente**
+
+A área atual deverá deixar de representar um perfil demonstrativo e passar a trabalhar com clientes reais e dados individualizados.
+
+| ID       | Requisito                                     |
+| -------- | --------------------------------------------- |
+| RF-CL001 | Cadastro de clientes                          |
+| RF-CL002 | Autenticação segura                           |
+| RF-CL003 | Recuperação de acesso                         |
+| RF-CL004 | Alteração de dados pessoais                   |
+| RF-CL005 | Gerenciamento de endereços                    |
+| RF-CL006 | Histórico de pedidos                          |
+| RF-CL007 | Acompanhamento de entregas                    |
+| RF-CL008 | Solicitação de troca de tamanho ou cor        |
+| RF-CL009 | Solicitação de devolução                      |
+| RF-CL010 | Acompanhamento de solicitações                |
+| RF-CL011 | Avaliações de compras verificadas             |
+| RF-CL012 | Lista de desejos                              |
+| RF-CL013 | Preferências de comunicação                   |
+| RF-CL014 | Notificação de reposição                      |
+| RF-CL015 | Exportação de dados pessoais quando aplicável |
+| RF-CL016 | Solicitação de exclusão de conta              |
+| RF-CL017 | Encerramento de sessões                       |
+
+O sistema poderá oferecer um perfil opcional de medidas e preferências de vestuário, auxiliando na escolha de tamanhos sem tornar essas informações obrigatórias para comprar.
+
+## **10. Audácia Management — Administração**
+
+O painel atual já possui sete módulos administrativos: configurações, produtos, categorias, cupons, pedidos, métricas e Live Commerce. Essa estrutura deve ser aproveitada.&#x20;
+
+allcode.md
+
+
+
+A administração deverá ser um sistema organizado, mantendo a mesma identidade visual da loja, mas privilegiando eficiência operacional.
+
+### **10.1. Estrutura administrativa proposta**
+
+## **Audácia Management**
+
+Modelo conceitual do painel, sem dados comerciais reais.
+
+Faturamento
+
+# **R$ —**
+
+Pedidos
+
+# **—**
+
+Ticket médio
+
+# **R$ —**
+
+Estoque crítico
+
+# **—**
+
+**Editor visual**
+
+Páginas, componentes e temas
+
+**Catálogo e estoque**
+
+Produtos, categorias e variantes
+
+**Pedidos**
+
+Pagamentos, separação e entrega
+
+**Clientes**
+
+Relacionamento e atendimento
+
+**Campanhas**
+
+Cupons e promoções
+
+**Live Commerce**
+
+Transmissões e apresentações
+
+**Conteúdo**
+
+Lookbook e páginas editoriais
+
+**Indicadores**
+
+Resultados e desempenho
+
+**Segurança**
+
+Permissões e auditoria
+
+**Configurações**
+
+Identidade, integrações e operação
+
+### **10.2. Gestão de produtos e estoque**
+
+| ID       | Requisito                                   |
+| -------- | ------------------------------------------- |
+| RF-AD001 | Cadastrar e editar produtos                 |
+| RF-AD002 | Criar variantes de cor e tamanho            |
+| RF-AD003 | Gerenciar SKUs                              |
+| RF-AD004 | Gerenciar categorias e subcategorias        |
+| RF-AD005 | Gerenciar coleções                          |
+| RF-AD006 | Carregar múltiplas fotografias              |
+| RF-AD007 | Reordenar fotografias por arrastar e soltar |
+| RF-AD008 | Selecionar fotografia de capa               |
+| RF-AD009 | Recortar fotografias e definir ponto focal  |
+| RF-AD010 | Duplicar cadastro de produtos               |
+| RF-AD011 | Editar preços individualmente ou em lote    |
+| RF-AD012 | Ativar, desativar e arquivar produtos       |
+| RF-AD013 | Controlar estoque por SKU                   |
+| RF-AD014 | Registrar entradas e saídas de estoque      |
+| RF-AD015 | Configurar alertas de estoque mínimo        |
+| RF-AD016 | Consultar estoque reservado e disponível    |
+| RF-AD017 | Consultar histórico de movimentações        |
+| RF-AD018 | Importar e exportar catálogo em CSV         |
+| RF-AD019 | Programar lançamentos de produtos           |
+| RF-AD020 | Gerenciar tabelas de medidas                |
+
+### **10.3. Gestão comercial**
+
+| ID       | Requisito                                         |
+| -------- | ------------------------------------------------- |
+| RF-GC001 | Criar cupons percentuais ou de valor fixo         |
+| RF-GC002 | Definir limites de utilização                     |
+| RF-GC003 | Definir períodos de validade                      |
+| RF-GC004 | Criar campanhas de frete grátis                   |
+| RF-GC005 | Criar promoções por produto, categoria ou coleção |
+| RF-GC006 | Criar ofertas relâmpago                           |
+| RF-GC007 | Definir regras de combinação de descontos         |
+| RF-GC008 | Consultar e filtrar pedidos                       |
+| RF-GC009 | Gerenciar separação e expedição                   |
+| RF-GC010 | Registrar código de rastreamento                  |
+| RF-GC011 | Gerenciar trocas e devoluções                     |
+| RF-GC012 | Gerenciar reembolsos                              |
+| RF-GC013 | Exportar relatórios comerciais                    |
+| RF-GC014 | Consultar indicadores de faturamento              |
+| RF-GC015 | Consultar produtos mais vendidos                  |
+| RF-GC016 | Consultar abandono de carrinho de forma agregada  |
+| RF-GC017 | Consultar desempenho de campanhas                 |
+| RF-GC018 | Registrar observações internas de atendimento     |
+
+### **10.4. Perfis administrativos**
+
+| Permissão                          | Proprietário | Editor       | Operador     |
+| ---------------------------------- | ------------ | ------------ | ------------ |
+| Editar layout                      | Sim          | Sim          | Não          |
+| Publicar layout                    | Sim          | Configurável | Não          |
+| Gerenciar produtos                 | Sim          | Sim          | Configurável |
+| Ajustar estoque                    | Sim          | Não          | Sim          |
+| Gerenciar pedidos                  | Sim          | Não          | Sim          |
+| Criar campanhas                    | Sim          | Configurável | Não          |
+| Operar lives                       | Sim          | Configurável | Configurável |
+| Consultar faturamento              | Sim          | Não          | Configurável |
+| Gerenciar usuários administrativos | Sim          | Não          | Não          |
+| Configurar segurança               | Sim          | Não          | Não          |
+
+Esses perfis representam uma evolução proposta sobre os papéis já previstos no modelo SQL existente.
+
+## **11. Biblioteca central de mídias**
+
+Uma melhoria importante seria impedir que cada página ou produto tenha seu próprio sistema independente de armazenamento de imagens.
+
+A Audácia deverá possuir uma biblioteca central de mídias, semelhante a um gerenciador de arquivos.
+
+[Tailored Single Button Blazer with Structured Fit | Azuelle                      – Selara-studio](https://images.openai.com/static-rsc-4/Yk_4WI4cmXdmvUTeyRiKklzuLOeJqQTWQYBz5s5_XwMxk3XFEC7U8K4O0ofsQma9D7Acj-m1onkAkhgJOZ5zYQd1blqx1v4dGN7THfUDDtp9_Etoal2t8uKbIbyXvCEiK4PONLpYn8_50UALZtWwV7McZCveF7EOWRTJx9XHiGE?purpose=inline)
+
+Alfaiataria
+
+[In Natural Bej deschis | Texmag.ro](https://images.openai.com/static-rsc-4/tylOglpZ9A-ivYztM7i6zNohY52I0YWD59zjiFlh6dDp2eQONAz5HPDMK0BB6JBoaQcUc8L0EK9WjQE8Drxe09wZEOkrWXmZfX6VNcsFturRZuZtBQQ_n1vBdBuIZBWIWgEe9GjKz3-zqv1GuvARvuyk4UE1FSI1zv9vgL14O14?purpose=inline)
+
+Tecidos
+
+[写真27/31｜ミラ オーウェン(Mila Owen) 2023年秋ウィメンズコレクション  - ファッションプレス](https://images.openai.com/static-rsc-4/-Q9qhcu13s8wJEpC5ZD_oZAcdpLVJn5Gadc9kpwvmWWeMLhyJqNPs0mL0nq_x0aRYi_vFWqfT1BLRksIy7i0hpZiO94MDKo4K_om6sneRp3miYGE1hdPu3UT-mEOZgEcpzHn_Tjbkq4wLuv4EkK1Owc2X46Vzemsy6QfqlfABDY?purpose=inline)
+
+Campanhas
+
+| ID       | Requisito                                    |
+| -------- | -------------------------------------------- |
+| RF-MD001 | Carregar imagens e vídeos permitidos         |
+| RF-MD002 | Organizar arquivos por pastas e etiquetas    |
+| RF-MD003 | Pesquisar arquivos                           |
+| RF-MD004 | Reutilizar imagens em diferentes componentes |
+| RF-MD005 | Gerar versões otimizadas automaticamente     |
+| RF-MD006 | Gerar miniaturas                             |
+| RF-MD007 | Configurar texto alternativo                 |
+| RF-MD008 | Definir ponto focal da fotografia            |
+| RF-MD009 | Verificar arquivos duplicados                |
+| RF-MD010 | Impedir exclusão de arquivos em uso          |
+| RF-MD011 | Exibir consumo de armazenamento              |
+| RF-MD012 | Gerenciar direitos e origem das imagens      |
+
+As fotos devem ser armazenadas separadamente do banco de dados, que manterá referências, metadados e relacionamentos.
+
+## **12. Inteligência e automação sem dependência de IA**
+
+Uma decisão arquitetural que considero importante: nem toda funcionalidade inteligente precisa utilizar uma API de inteligência artificial.
+
+| Funcionalidade         | Implementação proposta                     |
+| ---------------------- | ------------------------------------------ |
+| Produtos semelhantes   | Categoria, tecido, cor e coleção           |
+| Complete o Look        | Associações cadastradas pelo administrador |
+| Sugestão de tamanho    | Comparação com tabelas de medidas          |
+| Produtos populares     | Dados reais de visualização e vendas       |
+| Alertas de estoque     | Regras automáticas                         |
+| Campanhas programadas  | Agendamento interno                        |
+| Cupons                 | Motor de regras                            |
+| Vitrines dinâmicas     | Filtros configuráveis                      |
+| Pesquisa aproximada    | PostgreSQL e `pg_trgm`                     |
+| Recomendações iniciais | Preferências e comportamento autorizado    |
+
+O Gemini poderá ser uma ferramenta administrativa opcional para auxiliar na criação de descrições, textos de campanhas ou sugestões de composição.
+
+Entretanto, nenhuma operação essencial de compra deverá depender do Gemini, de disponibilidade de créditos ou de uma API externa de IA.
+
+## **13. Arquitetura tecnológica**
+
+Não recomendo substituir a arquitetura inteira. O projeto já possui uma base compatível com a evolução desejada.
+
+**Loja pública**
+
+React responsivo
+
+**Administração**
+
+Editor e gestão
+
+**Nginx / HTTPS**
+
+Proxy reverso e distribuição
+
+### **Backend — Monólito modular**
+
+Node.js · Express · TypeScript · Zod
+
+Identidade
+
+Catálogo
+
+Estoque
+
+Checkout
+
+Pagamentos
+
+Pedidos
+
+Editor visual
+
+Campanhas
+
+Live Commerce
+
+Mídias
+
+Auditoria
+
+Indicadores
+
+**PostgreSQL**
+
+Dados persistentes
+
+**Armazenamento**
+
+Imagens e arquivos
+
+Integrações externas isoladas
+
+Pagamentos
+
+Logística
+
+YouTube
+
+### **13.1. Tecnologias propostas**
+
+| Camada                    | Tecnologia                                    | Decisão                          |
+| ------------------------- | --------------------------------------------- | -------------------------------- |
+| Frontend                  | React                                         | Manter                           |
+| Linguagem                 | TypeScript                                    | Manter                           |
+| Estilização               | Tailwind CSS                                  | Manter                           |
+| Animações                 | Motion                                        | Manter                           |
+| Ícones                    | Lucide                                        | Manter                           |
+| Build                     | Vite                                          | Manter                           |
+| Backend                   | Node.js e Express                             | Manter                           |
+| Validação                 | Zod                                           | Manter e ampliar                 |
+| Banco de dados            | PostgreSQL                                    | Integrar efetivamente            |
+| Editor visual             | React, CSS Grid e biblioteca de drag-and-drop | Implementar                      |
+| Configuração visual       | JSONB e Design Tokens                         | Implementar                      |
+| Comunicação em tempo real | SSE                                           | Manter e consolidar              |
+| Testes unitários          | Vitest                                        | Proposto                         |
+| Testes de navegação       | Playwright                                    | Proposto                         |
+| Infraestrutura            | Docker Compose                                | Consolidar                       |
+| Proxy reverso             | Nginx                                         | Consolidar                       |
+| HTTPS                     | Let's Encrypt                                 | Proposto conforme infraestrutura |
+
+Não introduziria microserviços, Kubernetes, múltiplos bancos de dados ou serviços distribuídos neste estágio. A complexidade adicional não se justifica para o escopo atual.
+
+### **13.2. Estrutura do editor visual no banco de dados**
+
+O PostgreSQL deverá receber novas estruturas para armazenar a configuração visual da aplicação.
+
+| Entidade               | Finalidade                           |
+| ---------------------- | ------------------------------------ |
+| `site_pages`           | Páginas administráveis               |
+| `site_layouts`         | Configurações de composição          |
+| `layout_versions`      | Histórico de versões                 |
+| `layout_components`    | Componentes de cada versão           |
+| `theme_tokens`         | Cores, fontes e propriedades globais |
+| `media_assets`         | Biblioteca de mídias                 |
+| `collections`          | Coleções de moda                     |
+| `editorial_posts`      | Publicações e Lookbook               |
+| `publication_schedule` | Publicações agendadas                |
+| `live_sessions`        | Sessões de Live Commerce             |
+| `live_messages`        | Mensagens de transmissões            |
+| `inventory_movements`  | Movimentações de estoque             |
+| `customer_favorites`   | Produtos favoritos                   |
+
+Exemplo conceitual de configuração de um componente:
+
+```
+{
+  "id": "home-lookbook-01",
+  "type": "lookbook",
+  "position": 3,
+  "visible": true,
+  "style": {
+    "backgroundColor": "#F8F6F1",
+    "textColor": "#171717",
+    "backgroundOpacity": 0.95,
+    "borderRadius": 12,
+    "padding": 24
+  },
+  "responsive": {
+    "desktop": {
+      "columns": 6
+    },
+    "tablet": {
+      "columns": 6
+    },
+    "mobile": {
+      "columns": 12
+    }
+  },
+  "content": {
+    "title": "Conheça nossa coleção",
+    "collectionId": "collection-01"
+  }
+}
+```
+
+O componente React será responsável pelo comportamento. O banco armazenará suas propriedades, conteúdo e posicionamento.
+
+Isso possibilitará modificar a aparência do site sem reconstruir a aplicação.
+
+## **14. Requisitos não funcionais**
+
+### **14.1. Desempenho**
+
+Os valores abaixo são metas propostas de qualidade, que deverão ser efetivamente medidas nos testes.
+
+LCP
+
+# **≤ 2,5 s**
+
+Carregamento principal
+
+INP
+
+# **≤ 200 ms**
+
+Resposta a interações
+
+CLS
+
+# **≤ 0,1**
+
+Estabilidade visual
+
+| ID      | Requisito                                                   |
+| ------- | ----------------------------------------------------------- |
+| RNF-001 | Interface responsiva a partir de 320 pixels                 |
+| RNF-002 | Carregar módulos administrativos somente quando necessários |
+| RNF-003 | Otimizar imagens conforme tamanho de exibição               |
+| RNF-004 | Evitar carregamento desnecessário de vídeos                 |
+| RNF-005 | Utilizar cache para arquivos estáticos                      |
+| RNF-006 | Minimizar chamadas repetidas à API                          |
+| RNF-007 | Paginar grandes volumes de registros                        |
+| RNF-008 | Preservar fluidez em celulares intermediários               |
+| RNF-009 | Utilizar animações curtas e discretas                       |
+| RNF-010 | Respeitar preferência por movimento reduzido                |
+
+Uma vantagem importante: o editor visual, suas ferramentas de movimentação, seletores de cores e demais dependências administrativas não precisarão ser carregados para os clientes comuns.
+
+### **14.2. Segurança e integridade**
+
+| ID      | Requisito                                         |
+| ------- | ------------------------------------------------- |
+| RNF-011 | Autenticação real de clientes e administradores   |
+| RNF-012 | Autorização obrigatória nas rotas administrativas |
+| RNF-013 | Isolamento dos dados de cada cliente              |
+| RNF-014 | Autenticação multifator para administradores      |
+| RNF-015 | Validação de dados no servidor                    |
+| RNF-016 | Proteção contra XSS, CSRF e injeção SQL           |
+| RNF-017 | Limitação de tentativas e requisições             |
+| RNF-018 | Armazenamento seguro de credenciais               |
+| RNF-019 | Comunicação HTTPS                                 |
+| RNF-020 | Transações atômicas para estoque e pedidos        |
+| RNF-021 | Auditoria das operações administrativas           |
+| RNF-022 | Backups automatizados                             |
+| RNF-023 | Testes periódicos de restauração                  |
+| RNF-024 | Proteção de dados pessoais e adequação à LGPD     |
+| RNF-025 | Não armazenar dados completos de cartões          |
+| RNF-026 | Validar origem das notificações de pagamento      |
+| RNF-027 | Impedir scripts arbitrários no editor visual      |
+| RNF-028 | Validar tipo, tamanho e conteúdo dos uploads      |
+
+### **14.3. Acessibilidade e qualidade**
+
+| ID      | Requisito                                          |
+| ------- | -------------------------------------------------- |
+| RNF-029 | Adotar WCAG 2.2 AA como meta                       |
+| RNF-030 | Navegação por teclado                              |
+| RNF-031 | Contraste adequado                                 |
+| RNF-032 | Textos alternativos para imagens                   |
+| RNF-033 | Identificação acessível de formulários             |
+| RNF-034 | Mensagens de erro compreensíveis                   |
+| RNF-035 | Estados de carregamento, ausência de dados e falha |
+| RNF-036 | Testes automatizados das operações críticas        |
+| RNF-037 | Compatibilidade com navegadores modernos           |
+| RNF-038 | Monitoramento de erros e disponibilidade           |
+| RNF-039 | Documentação de arquitetura e operação             |
+| RNF-040 | URLs e metadados adequados à indexação             |
+
+## **15. Regras de negócio fundamentais**
+
+| ID     | Regra                                                                                   |
+| ------ | --------------------------------------------------------------------------------------- |
+| RN-001 | Todo valor financeiro deverá ser armazenado em centavos                                 |
+| RN-002 | O servidor será a autoridade sobre preços e descontos                                   |
+| RN-003 | Cada combinação de cor e tamanho possuirá identificação própria                         |
+| RN-004 | O estoque disponível será o total menos as reservas válidas                             |
+| RN-005 | Nenhuma operação poderá resultar em estoque negativo                                    |
+| RN-006 | Reservas expiradas deverão liberar estoque automaticamente                              |
+| RN-007 | Pagamentos reais somente serão confirmados por mecanismos autorizados                   |
+| RN-008 | Notificações duplicadas não poderão gerar pedidos duplicados                            |
+| RN-009 | Pedidos preservarão os dados comerciais do momento da compra                            |
+| RN-010 | Produtos desativados não poderão ser comprados                                          |
+| RN-011 | Cupons deverão respeitar datas, limites e elegibilidade                                 |
+| RN-012 | Avaliações de compra verificada dependerão de pedidos elegíveis                         |
+| RN-013 | Alterações de layout em rascunho não afetarão clientes                                  |
+| RN-014 | A publicação de layout deverá ser atômica                                               |
+| RN-015 | O administrador poderá restaurar versões anteriores                                     |
+| RN-016 | Componentes editoriais não poderão alterar regras comerciais                            |
+| RN-017 | Dados fictícios serão exclusivos de ambientes de teste                                  |
+| RN-018 | Espectadores, avaliações e vendas não poderão ser artificialmente inflados              |
+| RN-019 | Arquivos utilizados por versões recuperáveis não poderão ser excluídos inadvertidamente |
+| RN-020 | Integrações com custos dependerão de aprovação prévia                                   |
+
+## **16. Critérios de aceitação**
+
+Os requisitos não deverão ser considerados concluídos simplesmente porque uma IA criou o código ou porque existe uma tela correspondente.
+
+Cada entrega deverá apresentar comportamento verificável.
+
+| Cenário                                        | Resultado esperado                              |
+| ---------------------------------------------- | ----------------------------------------------- |
+| Mover o componente 4 para a posição 3          | A página reorganiza os componentes corretamente |
+| Alterar a opacidade de um fundo                | O fundo muda sem prejudicar textos e controles  |
+| Editar um layout em rascunho                   | A loja pública permanece inalterada             |
+| Publicar layout                                | Os clientes recebem a nova composição           |
+| Restaurar versão anterior                      | O layout anterior volta a funcionar             |
+| Reiniciar o servidor                           | Produtos, configurações e pedidos permanecem    |
+| Dois clientes disputam a última unidade        | Apenas uma reserva válida é realizada           |
+| Cliente altera preço pelo navegador            | O servidor ignora o preço adulterado            |
+| Gateway envia confirmação duplicada            | O pedido é confirmado apenas uma vez            |
+| Cliente comum tenta acessar a administração    | A operação é bloqueada                          |
+| Cliente tenta consultar pedido de outra pessoa | A operação é bloqueada                          |
+| Cupom expira durante o checkout                | O desconto é revalidado                         |
+| Administrador destaca produto na live          | Clientes recebem a atualização                  |
+| Live é interrompida                            | A interface apresenta estado adequado           |
+| Imagem não carrega                             | O layout permanece utilizável                   |
+| Site aberto em celular                         | Nenhum componente extrapola a largura           |
+| Administrador exclui mídia em uso              | A exclusão é impedida                           |
+| Administrador altera uma promoção              | As regras são aplicadas no backend              |
+| Cliente utiliza navegação por teclado          | As operações essenciais permanecem acessíveis   |
+| Backup é restaurado                            | Dados e configurações são recuperados           |
+
+## **17. Planejamento de implementação**
+
+A ordem de implementação precisa considerar dependências técnicas e preservar tudo que já funciona.
+
+1. **Fundação e inventário**
+
+   Classificar funcionalidades existentes, validar código, eliminar simulações não identificadas e consolidar a arquitetura.
+2. **Persistência e segurança**
+
+   PostgreSQL real, autenticação, autorização, migrations, auditoria e backups.
+3. **Design System**
+
+   Identidade visual, componentes reutilizáveis, temas, responsividade e otimização.
+4. **Audácia Studio**
+
+   Editor visual, grade dinâmica, biblioteca de componentes, rascunhos e publicação.
+5. **Catálogo e conteúdo**
+
+   Produtos, estoque, biblioteca de mídias, coleções e Lookbook.
+6. **Comercialização**
+
+   Carrinho, checkout, reservas, frete e integração de pagamentos.
+7. **Gestão e relacionamento**
+
+   Pedidos, clientes, trocas, devoluções, campanhas e indicadores.
+8. **Live Commerce**
+
+   Transmissões, chat, moderação, descontos e métricas reais.
+9. **Homologação e produção**
+
+   Testes completos de segurança, desempenho, acessibilidade e operação.
+
+### **17.1. Estimativa preliminar de complexidade**
+
+| Etapa                    | Complexidade |
+| ------------------------ | ------------ |
+| Fundação e inventário    | Média        |
+| Persistência e segurança | Alta         |
+| Design System            | Média        |
+| Editor visual completo   | Muito alta   |
+| Catálogo e conteúdo      | Média        |
+| Comercialização          | Muito alta   |
+| Gestão administrativa    | Alta         |
+| Live Commerce            | Alta         |
+| Homologação              | Alta         |
+
+Não atribuiria ainda uma quantidade de horas a cada etapa sem executar o projeto e validar as implementações existentes. Isso evitará estimar novamente funcionalidades que já estejam prontas.
+
+## **18. Política de custos**
+
+Considerando sua preferência por projetos que utilizam infraestrutura gratuita, manteria o desenvolvimento orientado para custo operacional de **R$ 0,00**, sempre que tecnicamente viável.
+
+| Recurso                 | Estratégia                                                           |
+| ----------------------- | -------------------------------------------------------------------- |
+| Desenvolvimento         | Ambiente existente do AI Studio ou local                             |
+| Frontend                | Tecnologias open source                                              |
+| Backend                 | Tecnologias open source                                              |
+| Banco de dados          | PostgreSQL                                                           |
+| Editor visual           | Implementação própria com bibliotecas abertas                        |
+| Hospedagem              | Oracle Free Tier, condicionada à disponibilidade e às cotas vigentes |
+| Certificado HTTPS       | Let's Encrypt                                                        |
+| Live Commerce           | Integração com YouTube                                               |
+| Inteligência artificial | Opcional, sem dependência operacional                                |
+
+O código já possui documentação de infraestrutura orientada ao Oracle Cloud Always Free. Entretanto, as cotas e condições descritas no arquivo não foram verificadas nesta análise.
+
+Custos de domínio, taxas de transações financeiras, serviços logísticos e eventuais integrações externas deverão ser tratados separadamente. Uma loja comercial não pode ter custo zero garantido apenas porque sua infraestrutura utiliza Free Tier.
+
+## **19. O que não implementaria neste momento**
+
+Para manter o projeto moderno, leve e administrável, deixaria fora do escopo inicial:
+
+- Provador virtual em realidade aumentada.
+- Aplicações Android e iOS nativas independentes.
+- Marketplace com múltiplos vendedores.
+- Chatbot de IA obrigatório.
+- Sistema próprio de transmissão de vídeo.
+- Microserviços e Kubernetes.
+- Editor que permita executar código arbitrário.
+- Animações 3D pesadas.
+- Sistema complexo de gamificação.
+- Dependência de plataformas comerciais de edição visual.
+- Recomendações que dependam continuamente de APIs pagas.
+
+Esses recursos aumentariam significativamente o custo e a complexidade sem necessariamente melhorar a experiência principal.
+
+## **20. Definição de conclusão**
+
+Uma funcionalidade somente deverá ser classificada como concluída quando estiver implementada, integrada, validada, testada e documentada.
+
+Sugiro utilizar os seguintes estados para acompanhamento:
+
+| Estado       | Significado                                    |
+| ------------ | ---------------------------------------------- |
+| EXISTENTE    | Código identificado no projeto                 |
+| PARCIAL      | Implementação incompleta                       |
+| SIMULADO     | Comportamento demonstrativo                    |
+| PLANEJADO    | Novo requisito aprovado                        |
+| IMPLEMENTADO | Desenvolvimento realizado                      |
+| VALIDADO     | Testes executados com sucesso                  |
+| CONCLUÍDO    | Aceito e integrado ao projeto                  |
+| BLOQUEADO    | Dependência técnica ou comercial não resolvida |
+
+O código existente deverá ser preservado sempre que atender aos novos requisitos. Não se deve reimplementar uma funcionalidade apenas porque a análise de requisitos foi reescrita.
+
+## **21. Parecer final**
+
+A minha principal proposta para a Audácia é criar não apenas uma loja virtual bonita, mas uma **loja que consegue evoluir visualmente sem precisar evoluir seu código a cada alteração comercial.**
+
+Imagine a proprietária conseguir preparar diferentes identidades para a mesma loja.
+
+[Linen 3 Piece Suit Women - Etsy Finland](https://images.openai.com/static-rsc-4/Kdktud6cAHLvaIHsMtFoDyqrnPayHThzZGC1_wJPA9_4yl_zpNAo1SV_QvzudFt5Brrv8SROt4QNS4BDH3demKcDCZ2Y1W6-M_tOHQBmEVUQC5q7uzZmUKayCx3bBvKdGQqrCHQkoAqodFalQxhqKzbFIXgwiSTFBBqyPywfi_k?purpose=inline)
+
+**Coleção de verão**
+
+Clareza, tons naturais e leveza.
+
+[MAX MARA FW25 – UNTAMED HEROINE](https://images.openai.com/static-rsc-4/SuVxsxyhn3GBk3uBZ1vf0AR9gwAZ5NK3ITP59oFiNDL9tISYzTbZ97kQoskH_WuN8di3ufORUsrBfCbsNsGmWawD6U8JBuLmt0A4y-fzzDl99gmWoP45MsEvnjUx5Sn4eYnYz8erF9O5h-IG-jZfycwl8-Un0NWcdcK1QDBDlC8?purpose=inline)
+
+**Coleção de inverno**
+
+Tons profundos e composição sofisticada.
+
+[Dia das Mães: confira 7 coleções para a data especial](https://images.openai.com/static-rsc-4/slYnH8HY8TrwOIR5PnXZwSQPgbq4Z6b5b3Gna_zPyCIUgbdno-IRsqT465JRX2hAjooVcOtOfndgrfx585Ntfqtx9b3wJ-OAnLB3iy0leZV8jk16z1y3hl8GikacbscGExL1LEJmKRB_kSSXATSGU1zRn7qiPokt7HJhsbhPLWw?purpose=inline)
+
+**Dia das Mães**
+
+Identidade delicada e campanha especial.
+
+[bimani          | BIMANI](https://images.openai.com/static-rsc-4/niHt3vm1N5Zc5THwQAnMZj2PG5xZorA9c8z1Ldf7YKatLLpy3zH3Se1yufeoMBKWUZhAOx8xrjPJXu7HnKQWzyHDlb_7i3VMW_p2ma7zkWhCPtqyTii2nkey69Ouxsns7ODUkurUKD4iCSGnjkVPCnphCUtB9rAw6GNt1CtIuho?purpose=inline)
+
+**Black Friday**
+
+Contraste, ofertas e vitrines específicas.
+
+Todas essas identidades poderão existir simultaneamente como versões salvas no sistema, aguardando publicação. A administradora poderá modificar a loja, trocar uma coleção, reorganizar vitrines, alterar a tipografia e definir o destaque dos produtos sem precisar solicitar nenhuma alteração ao Gemini.
+
+**A beleza do site deixa de ser uma característica fixa do código e passa a ser uma capacidade permanente do sistema.**
+
+Considero esse o maior diferencial da evolução proposta.
+
+### **Observações sobre esta análise**
+
+A análise foi fundamentada na exportação de aproximadamente 13.800 linhas do arquivo `allcode.md`. Foi uma inspeção estática do código, sem execução do aplicativo, testes de integração ou validação de uma implantação real. Por esse motivo, não classifiquei as funcionalidades existentes como homologadas.
+
+Os nomes dos módulos, a paleta de cores, os novos requisitos, os indicadores de desempenho e a ordem de implementação são propostas minhas para avaliação. Nenhum arquivo do projeto original foi alterado. A escolha definitiva dos fornecedores de pagamento, logística e hospedagem permanece em aberto.
+
+Minha recomendação é utilizar esta especificação como base para um documento `docs/requisitos.md`, tornando o editor visual um requisito central da arquitetura desde o início, e não uma adaptação realizada depois que todas as páginas estiverem prontas.

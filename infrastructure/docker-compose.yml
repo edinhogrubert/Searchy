@@ -1,0 +1,53 @@
+version: '3.8'
+
+# ==============================================================================
+# E-Commerce D2C Moda - Docker Compose para Oracle Cloud Always Free
+# Custo Mensal: R$ 0,00
+# Utiliza os 200 GB de Block Storage da Oracle para banco de dados e mídia
+# ==============================================================================
+
+services:
+  app:
+    build:
+      context: ..
+      dockerfile: infrastructure/Dockerfile
+    container_name: aura_fashion_app
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - DATABASE_URL=postgres://aura_user:aura_secure_pass@postgres:5432/aura_db
+      - STORAGE_PATH=/app/uploads
+      - JWT_SECRET=aura_production_jwt_secret_change_me_in_env
+    volumes:
+      - /data/aura_uploads:/app/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - aura_network
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: aura_fashion_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: aura_user
+      POSTGRES_PASSWORD: aura_secure_pass
+      POSTGRES_DB: aura_db
+    volumes:
+      - /data/aura_pgdata:/var/lib/postgresql/data
+      - ./database/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U aura_user -d aura_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - aura_network
+
+networks:
+  aura_network:
+    driver: bridge
