@@ -26,6 +26,67 @@ import {
 } from './schema.ts';
 import { createDefaultStudioLayout } from '../shared/domain/studio.ts';
 
+const IMG_HERO_COLLECTION = '/src/assets/images/searchy_hero_collection_1796440651830.jpg';
+const IMG_VESTIDO_LINHO = '/src/assets/images/product_vestido_linho_1796440652245.jpg';
+const IMG_BLAZER_ALFAIATARIA = '/src/assets/images/product_alfaiataria_blazer_1796440652241.jpg';
+const IMG_CAMISA_SEDA = '/src/assets/images/product_camisa_seda_1796440652111.jpg';
+const IMG_VESTIDO_BORDO = '/src/assets/images/product_vestido_bordo_1796440654301.jpg';
+const IMG_TRENCH_LOOK = '/src/assets/images/product_trench_lookbook_1796440655312.jpg';
+
+const CATEGORY_LOCAL_IMAGES: Record<string, string> = {
+  'cat-1': IMG_VESTIDO_LINHO,
+  'cat-2': IMG_CAMISA_SEDA,
+  'cat-3': IMG_BLAZER_ALFAIATARIA,
+  'cat-4': IMG_TRENCH_LOOK,
+  'cat-5': IMG_CAMISA_SEDA,
+};
+
+const SEED_GALLERY_IMAGES = [
+  { id: 'img-prod-1-1', productId: 'prod-1', variantId: null, url: IMG_VESTIDO_LINHO, altText: 'Vestido Midi Linho Puro Areia Natural em modelo', position: 1, isCover: true, isModelPhoto: true },
+  { id: 'img-prod-1-2', productId: 'prod-1', variantId: null, url: IMG_HERO_COLLECTION, altText: 'Editorial Searchy em linho e alfaiataria clara', position: 2, isCover: false, isModelPhoto: true },
+  { id: 'img-prod-1-3', productId: 'prod-1', variantId: null, url: IMG_CAMISA_SEDA, altText: 'Textura de linho puro Searchy em luz natural', position: 3, isCover: false, isModelPhoto: true },
+  { id: 'img-prod-2-1', productId: 'prod-2', variantId: null, url: IMG_TRENCH_LOOK, altText: 'Base essencial em algodão nobre sob sobreposição', position: 1, isCover: true, isModelPhoto: true },
+  { id: 'img-prod-2-2', productId: 'prod-2', variantId: null, url: IMG_BLAZER_ALFAIATARIA, altText: 'Composição essencial Searchy com alfaiataria', position: 2, isCover: false, isModelPhoto: true },
+  { id: 'img-prod-3-1', productId: 'prod-3', variantId: null, url: IMG_BLAZER_ALFAIATARIA, altText: 'Calça Alfaiataria Wide Leg Marfim em modelo', position: 1, isCover: true, isModelPhoto: true },
+  { id: 'img-prod-3-2', productId: 'prod-3', variantId: null, url: IMG_TRENCH_LOOK, altText: 'Calça Wide Leg Preto Clássico em composição urbana', position: 2, isCover: false, isModelPhoto: true },
+  { id: 'img-prod-3-3', productId: 'prod-3', variantId: null, url: IMG_HERO_COLLECTION, altText: 'Caimento fluido da pantalona de alfaiataria', position: 3, isCover: false, isModelPhoto: true },
+  { id: 'img-prod-4-1', productId: 'prod-4', variantId: null, url: IMG_BLAZER_ALFAIATARIA, altText: 'Blazer Estruturado em Linho Misto Bege Camel em modelo', position: 1, isCover: true, isModelPhoto: true },
+  { id: 'img-prod-4-2', productId: 'prod-4', variantId: null, url: IMG_HERO_COLLECTION, altText: 'Blazer Alfaiataria Off-White Puro Searchy', position: 2, isCover: false, isModelPhoto: true },
+  { id: 'img-prod-4-3', productId: 'prod-4', variantId: null, url: IMG_TRENCH_LOOK, altText: 'Detalhe de lapela e alfaiataria estruturada', position: 3, isCover: false, isModelPhoto: true },
+  { id: 'img-prod-5-1', productId: 'prod-5', variantId: null, url: IMG_TRENCH_LOOK, altText: 'Trench Coat Clássico Sarjado Cáqui com Cinto', position: 1, isCover: true, isModelPhoto: true },
+  { id: 'img-prod-5-2', productId: 'prod-5', variantId: null, url: IMG_BLAZER_ALFAIATARIA, altText: 'Sobre-camada de alfaiataria em tons areia', position: 2, isCover: false, isModelPhoto: true },
+  { id: 'img-prod-6-1', productId: 'prod-6', variantId: null, url: IMG_CAMISA_SEDA, altText: 'Camisa Manga Longa Seda Pura Champagne Searchy', position: 1, isCover: true, isModelPhoto: true },
+  { id: 'img-prod-6-2', productId: 'prod-6', variantId: null, url: IMG_HERO_COLLECTION, altText: 'Seda pura combinada em editorial de estúdio', position: 2, isCover: false, isModelPhoto: true },
+  { id: 'img-prod-7-1', productId: 'prod-7', variantId: null, url: IMG_CAMISA_SEDA, altText: 'Saia Midi Evasê Linho Puro com Botões Tartaruga', position: 1, isCover: true, isModelPhoto: true },
+  { id: 'img-prod-7-2', productId: 'prod-7', variantId: null, url: IMG_VESTIDO_LINHO, altText: 'Movimento do linho natural lavado em estúdio', position: 2, isCover: false, isModelPhoto: true },
+  { id: 'img-prod-8-1', productId: 'prod-8', variantId: null, url: IMG_VESTIDO_BORDO, altText: 'Modelagem escultural Searchy em crepe fluido', position: 1, isCover: true, isModelPhoto: true },
+  { id: 'img-prod-8-2', productId: 'prod-8', variantId: null, url: IMG_TRENCH_LOOK, altText: 'Macacão pantalona preto escultural em composição', position: 2, isCover: false, isModelPhoto: true },
+  { id: 'img-prod-9-1', productId: 'prod-9', variantId: null, url: IMG_VESTIDO_LINHO, altText: 'Alfaiataria em linho areia para dias solares', position: 1, isCover: true, isModelPhoto: true },
+  { id: 'img-prod-9-2', productId: 'prod-9', variantId: null, url: IMG_CAMISA_SEDA, altText: 'Combinado areia natural com botões tartaruga', position: 2, isCover: false, isModelPhoto: true },
+  { id: 'img-prod-10-1', productId: 'prod-10', variantId: null, url: IMG_TRENCH_LOOK, altText: 'Regata Canelada Tricot Algodão Pima Off-White', position: 1, isCover: true, isModelPhoto: true },
+  { id: 'img-prod-10-2', productId: 'prod-10', variantId: null, url: IMG_BLAZER_ALFAIATARIA, altText: 'Regata Pima usada sob blazer de linho camel', position: 2, isCover: false, isModelPhoto: true },
+  { id: 'img-prod-11-1', productId: 'prod-11', variantId: null, url: IMG_VESTIDO_BORDO, altText: 'Vestido Midi Seda Crepe Assimétrico Bordô Searchy', position: 1, isCover: true, isModelPhoto: true },
+  { id: 'img-prod-11-2', productId: 'prod-11', variantId: null, url: IMG_HERO_COLLECTION, altText: 'Editorial Searchy Atelier by Edson Grubert', position: 2, isCover: false, isModelPhoto: true },
+  { id: 'img-prod-12-1', productId: 'prod-12', variantId: null, url: IMG_HERO_COLLECTION, altText: 'Conjunto Alfaiataria Marfim Seda & Linho completo', position: 1, isCover: true, isModelPhoto: true },
+  { id: 'img-prod-12-2', productId: 'prod-12', variantId: null, url: IMG_BLAZER_ALFAIATARIA, altText: 'Blazer e calça de alfaiataria na variação Camel', position: 2, isCover: false, isModelPhoto: true },
+  { id: 'img-prod-12-3', productId: 'prod-12', variantId: null, url: IMG_VESTIDO_LINHO, altText: 'Acabamento em linho europeu do atelier Searchy', position: 3, isCover: false, isModelPhoto: true },
+];
+
+const PRICE_ENRICHMENT_BY_PRODUCT: Record<string, { priceCents: number; promoPriceCents: number | null }> = {
+  'prod-1': { priceCents: 45900, promoPriceCents: 38900 },
+  'prod-2': { priceCents: 19900, promoPriceCents: 16900 },
+  'prod-3': { priceCents: 41900, promoPriceCents: 34900 },
+  'prod-4': { priceCents: 68900, promoPriceCents: 58900 },
+  'prod-5': { priceCents: 82900, promoPriceCents: 72900 },
+  'prod-6': { priceCents: 54900, promoPriceCents: null },
+  'prod-7': { priceCents: 38900, promoPriceCents: 32900 },
+  'prod-8': { priceCents: 55900, promoPriceCents: 47900 },
+  'prod-9': { priceCents: 28900, promoPriceCents: 24900 },
+  'prod-10': { priceCents: 15900, promoPriceCents: null },
+  'prod-11': { priceCents: 64900, promoPriceCents: 56900 },
+  'prod-12': { priceCents: 89900, promoPriceCents: 78900 },
+};
+
 declare global {
   var __searchySeedPromise: Promise<void> | undefined;
 }
@@ -100,12 +161,67 @@ async function ensureBrandAndStudioSynced(): Promise<void> {
 
   if (settingsRow) {
     const serialized = JSON.stringify(settingsRow.config);
+    let nextConfig = settingsRow.config;
+    let changed = false;
+
     if (/graziela|fortes|aud[aá]cia/i.test(serialized)) {
-      const updatedConfig = JSON.parse(replaceBrandText(serialized)) as StoreSettingsConfig;
+      nextConfig = JSON.parse(replaceBrandText(serialized)) as StoreSettingsConfig;
+      changed = true;
+    }
+
+    const banners = Array.isArray(nextConfig.heroBanners) ? nextConfig.heroBanners : [];
+    const hasLegacyUnsplashBanner = banners.some((b) => String(b.img || '').includes('unsplash.com'));
+    if (hasLegacyUnsplashBanner || banners.length === 0) {
+      nextConfig = {
+        ...nextConfig,
+        heroBanners: [
+          {
+            id: 'banner-1',
+            title: 'Searchy • Nova Coleção',
+            subtitle: 'Design autoral by Edson Grubert em Linho, Alfaiataria & Seda',
+            tag: 'BY EDSON GRUBERT',
+            img: IMG_HERO_COLLECTION,
+            linkCategory: 'vestidos-macacoes',
+            isActive: true,
+          },
+          {
+            id: 'banner-2',
+            title: 'Alta Alfaiataria Brasileira',
+            subtitle: 'Modelagem sofisticada e tecidos nobres com caimento impecável',
+            tag: 'CUPOM PRIMEIRACOMPRA',
+            img: IMG_BLAZER_ALFAIATARIA,
+            linkCategory: 'calcas-alfaiataria',
+            isActive: true,
+          },
+          {
+            id: 'banner-3',
+            title: 'Noite & Seda Crepe Bordô',
+            subtitle: 'Cortes assimétricos e peças únicas com assinatura do Atelier',
+            tag: 'EDIÇÃO LIMITADA',
+            img: IMG_VESTIDO_BORDO,
+            linkCategory: 'vestidos-macacoes',
+            isActive: true,
+          },
+        ],
+      };
+      changed = true;
+    }
+
+    if (changed) {
       await db
         .update(storeSettings)
-        .set({ config: updatedConfig, updatedAt: new Date() })
+        .set({ config: nextConfig, updatedAt: new Date() })
         .where(eq(storeSettings.id, 'settings-main'));
+    }
+  }
+
+  const allCategories = await db.select().from(categories);
+  for (const cat of allCategories) {
+    if (String(cat.imageUrl || '').includes('unsplash.com') && CATEGORY_LOCAL_IMAGES[cat.id]) {
+      await db
+        .update(categories)
+        .set({ imageUrl: CATEGORY_LOCAL_IMAGES[cat.id] })
+        .where(eq(categories.id, cat.id));
     }
   }
 
@@ -152,84 +268,85 @@ async function ensureBrandAndStudioSynced(): Promise<void> {
         .where(eq(payments.id, row.id));
     }
   }
-  const existingMedia = await db.select({ total: count() }).from(mediaAssets);
-  if ((existingMedia[0]?.total || 0) === 0) {
-    const now = new Date();
-    const seedMediaList = [
-      {
-        id: 'med-banner-1',
-        title: 'Editorial Nova Coleção Marfim',
-        url: 'https://images.unsplash.com/photo-1490481651871-ab68de25d43d?auto=format&fit=crop&w=1200&q=85',
-        folder: 'Banners' as const,
-        tags: ['hero', 'editorial', 'linho'],
-        altText: 'Coleção autoral Searchy em linho e alfaiataria',
-        sourceCredits: 'Editorial Searchy Atelier',
-      },
-      {
-        id: 'med-look-1',
-        title: 'Lookbook Alfaiataria & Linho Puro',
-        url: 'https://images.unsplash.com/photo-1515886657613-9f3515b0c78f?auto=format&fit=crop&w=1000&q=85',
-        folder: 'Lookbook' as const,
-        tags: ['lookbook', 'macacao', 'tendencia'],
-        altText: 'Modelo vestindo produção autoral Searchy em estúdio',
-        sourceCredits: 'Editorial Searchy · by Edson Grubert',
-      },
-      {
-        id: 'med-look-2',
-        title: 'Minimalismo Urbano Trench Sarjado',
-        url: 'https://images.unsplash.com/photo-1544441893-675973e31985?auto=format&fit=crop&w=1000&q=85',
-        folder: 'Lookbook' as const,
-        tags: ['trench', 'lookbook', 'inverno'],
-        altText: 'Trench coat sarjado em composição urbana',
-        sourceCredits: 'Editorial Searchy · by Edson Grubert',
-      },
-      {
-        id: 'med-look-3',
-        title: 'Seda Pura & Wide Leg Cru',
-        url: 'https://images.unsplash.com/photo-1564257631407-4deb1f99d992?auto=format&fit=crop&w=1000&q=85',
-        folder: 'Lookbook' as const,
-        tags: ['seda', 'camisa', 'essenciais'],
-        altText: 'Camisa de seda pura combinada com alfaiataria clara',
-        sourceCredits: 'Editorial Searchy · by Edson Grubert',
-      },
-      {
-        id: 'med-alf-1',
-        title: 'Blazer Estruturado Linho Misto',
-        url: 'https://images.unsplash.com/photo-1539109136881-3be0616acf4b?auto=format&fit=crop&w=1000&q=85',
-        folder: 'Alfaiataria' as const,
-        tags: ['blazer', 'alfaiataria', 'camel'],
-        altText: 'Blazer estruturado em linho misto bege camel',
-        sourceCredits: 'Acervo Catálogo Searchy',
-      },
-      {
-        id: 'med-alf-2',
-        title: 'Calça Wide Leg Pregas Duplas',
-        url: 'https://images.unsplash.com/photo-1509631179647-0177331693ae?auto=format&fit=crop&w=1000&q=85',
-        folder: 'Alfaiataria' as const,
-        tags: ['calca', 'wide-leg', 'alfaiataria'],
-        altText: 'Calça wide leg de alfaiataria em movimento',
-        sourceCredits: 'Acervo Catálogo Searchy',
-      },
-      {
-        id: 'med-tec-1',
-        title: 'Vestido Midi Linho Europeu',
-        url: 'https://images.unsplash.com/photo-1572804013309-59a88b7e92f1?auto=format&fit=crop&w=1000&q=85',
-        folder: 'Tecidos' as const,
-        tags: ['vestido', 'linho-puro', 'verao'],
-        altText: 'Vestido midi em linho puro com textura natural',
-        sourceCredits: 'Acervo Catálogo Searchy',
-      },
-      {
-        id: 'med-tec-2',
-        title: 'Saia Midi Evasê Linho Cru',
-        url: 'https://images.unsplash.com/photo-1583496661160-fb5886a0aaaa?auto=format&fit=crop&w=1000&q=85',
-        folder: 'Tecidos' as const,
-        tags: ['saia', 'linho', 'botoes'],
-        altText: 'Saia midi evasê com botões tartaruga',
-        sourceCredits: 'Acervo Catálogo Searchy',
-      },
-    ];
 
+  const seedMediaList = [
+    {
+      id: 'med-banner-1',
+      title: 'Editorial Nova Coleção Marfim',
+      url: IMG_HERO_COLLECTION,
+      folder: 'Banners' as const,
+      tags: ['hero', 'editorial', 'linho'],
+      altText: 'Coleção autoral Searchy em linho e alfaiataria',
+      sourceCredits: 'Editorial Searchy Atelier',
+    },
+    {
+      id: 'med-look-1',
+      title: 'Lookbook Seda Crepe Bordô Atelier',
+      url: IMG_VESTIDO_BORDO,
+      folder: 'Lookbook' as const,
+      tags: ['lookbook', 'vestido', 'bordo'],
+      altText: 'Vestido midi assimétrico em seda crepe bordô Searchy',
+      sourceCredits: 'Editorial Searchy · by Edson Grubert',
+    },
+    {
+      id: 'med-look-2',
+      title: 'Minimalismo Urbano Trench Sarjado',
+      url: IMG_TRENCH_LOOK,
+      folder: 'Lookbook' as const,
+      tags: ['trench', 'lookbook', 'inverno'],
+      altText: 'Trench coat sarjado em composição urbana',
+      sourceCredits: 'Editorial Searchy · by Edson Grubert',
+    },
+    {
+      id: 'med-look-3',
+      title: 'Seda Pura Champagne & Saia Linho',
+      url: IMG_CAMISA_SEDA,
+      folder: 'Lookbook' as const,
+      tags: ['seda', 'camisa', 'essenciais'],
+      altText: 'Camisa de seda pura combinada com saia midi em linho',
+      sourceCredits: 'Editorial Searchy · by Edson Grubert',
+    },
+    {
+      id: 'med-alf-1',
+      title: 'Blazer Estruturado Linho Misto',
+      url: IMG_BLAZER_ALFAIATARIA,
+      folder: 'Alfaiataria' as const,
+      tags: ['blazer', 'alfaiataria', 'camel'],
+      altText: 'Blazer estruturado em linho misto bege camel',
+      sourceCredits: 'Acervo Catálogo Searchy',
+    },
+    {
+      id: 'med-alf-2',
+      title: 'Calça Wide Leg Pregas Duplas Marfim',
+      url: IMG_BLAZER_ALFAIATARIA,
+      folder: 'Alfaiataria' as const,
+      tags: ['calca', 'wide-leg', 'alfaiataria'],
+      altText: 'Calça wide leg de alfaiataria marfim em estúdio',
+      sourceCredits: 'Acervo Catálogo Searchy',
+    },
+    {
+      id: 'med-tec-1',
+      title: 'Vestido Midi Linho Europeu Areia',
+      url: IMG_VESTIDO_LINHO,
+      folder: 'Tecidos' as const,
+      tags: ['vestido', 'linho-puro', 'verao'],
+      altText: 'Vestido midi em linho puro com textura natural',
+      sourceCredits: 'Acervo Catálogo Searchy',
+    },
+    {
+      id: 'med-tec-2',
+      title: 'Saia Midi Evasê Linho Cru',
+      url: IMG_CAMISA_SEDA,
+      folder: 'Tecidos' as const,
+      tags: ['saia', 'linho', 'botoes'],
+      altText: 'Saia midi evasê com botões tartaruga',
+      sourceCredits: 'Acervo Catálogo Searchy',
+    },
+  ];
+
+  const existingMediaRows = await db.select().from(mediaAssets);
+  if (existingMediaRows.length === 0) {
+    const now = new Date();
     await db
       .insert(mediaAssets)
       .values(
@@ -250,75 +367,296 @@ async function ensureBrandAndStudioSynced(): Promise<void> {
         }))
       )
       .onConflictDoNothing();
+  } else {
+    const mediaById = new Map(seedMediaList.map((m) => [m.id, m]));
+    for (const row of existingMediaRows) {
+      if (String(row.url || '').includes('unsplash.com')) {
+        const replacement = mediaById.get(row.id);
+        if (replacement) {
+          await db
+            .update(mediaAssets)
+            .set({ url: replacement.url, title: replacement.title, altText: replacement.altText })
+            .where(eq(mediaAssets.id, row.id));
+        }
+      }
+    }
   }
 
-  const existingLookbook = await db.select({ total: count() }).from(editorialPosts);
-  if ((existingLookbook[0]?.total || 0) === 0) {
-    const now = new Date();
-    const daysAgo = (d: number) => new Date(now.getTime() - d * 86400000);
+  const nowSync = new Date();
+  const daysAgoSync = (d: number) => new Date(nowSync.getTime() - d * 86400000);
+  const seedLookbookPosts = [
+    {
+      id: 'look-1',
+      title: 'Composição Alfaiataria & Linho Puro',
+      slug: 'composicao-alfaiataria-linho-puro',
+      subtitle: 'O equilíbrio definitivo entre estrutura e fluidez para compor produções atemporais.',
+      collectionTag: 'Tendência 2026',
+      coverImageUrl: IMG_BLAZER_ALFAIATARIA,
+      videoUrl: '',
+      status: 'PUBLISHED' as const,
+      scheduledFor: null,
+      publishedAt: daysAgoSync(5),
+      hotspots: [
+        { id: 'hs-1', productId: 'prod-4', xPercent: 52, yPercent: 34, label: 'Blazer Linho Misto' },
+        { id: 'hs-2', productId: 'prod-3', xPercent: 48, yPercent: 68, label: 'Calça Wide Leg' },
+      ],
+      createdBy: 'SYSTEM_SEED',
+      createdAt: daysAgoSync(5),
+      updatedAt: daysAgoSync(5),
+    },
+    {
+      id: 'look-2',
+      title: 'Minimalismo Urbano com Trench Sarjado',
+      slug: 'minimalismo-urbano-trench-sarjado',
+      subtitle: 'Tons neutros em areia e marfim com caimento alongado e acabamento impecável.',
+      collectionTag: 'Searchy by Edson Grubert',
+      coverImageUrl: IMG_TRENCH_LOOK,
+      videoUrl: '',
+      status: 'PUBLISHED' as const,
+      scheduledFor: null,
+      publishedAt: daysAgoSync(3),
+      hotspots: [
+        { id: 'hs-3', productId: 'prod-5', xPercent: 54, yPercent: 38, label: 'Trench Coat Sarjado' },
+        { id: 'hs-4', productId: 'prod-10', xPercent: 48, yPercent: 28, label: 'Regata Pima Canelada' },
+        { id: 'hs-4b', productId: 'prod-3', xPercent: 48, yPercent: 74, label: 'Calça Wide Leg' },
+      ],
+      createdBy: 'SYSTEM_SEED',
+      createdAt: daysAgoSync(3),
+      updatedAt: daysAgoSync(3),
+    },
+    {
+      id: 'look-3',
+      title: 'Camisa Seda Pura & Linho Natural',
+      slug: 'camisa-seda-pura-linho-natural',
+      subtitle: 'Texturas nobres para transitar com naturalidade do dia para encontros noturnos.',
+      collectionTag: 'Essenciais',
+      coverImageUrl: IMG_CAMISA_SEDA,
+      videoUrl: '',
+      status: 'PUBLISHED' as const,
+      scheduledFor: null,
+      publishedAt: daysAgoSync(2),
+      hotspots: [
+        { id: 'hs-5', productId: 'prod-6', xPercent: 50, yPercent: 32, label: 'Camisa Seda Pura' },
+        { id: 'hs-6', productId: 'prod-7', xPercent: 52, yPercent: 68, label: 'Saia Midi Evasê' },
+      ],
+      createdBy: 'SYSTEM_SEED',
+      createdAt: daysAgoSync(2),
+      updatedAt: daysAgoSync(2),
+    },
+    {
+      id: 'look-4',
+      title: 'Noite & Seda Crepe Bordô Atelier',
+      slug: 'noite-seda-crepe-bordo-atelier',
+      subtitle: 'Decote assimétrico e drapeado escultural assinados by Edson Grubert.',
+      collectionTag: 'Edição Limitada',
+      coverImageUrl: IMG_VESTIDO_BORDO,
+      videoUrl: '',
+      status: 'PUBLISHED' as const,
+      scheduledFor: null,
+      publishedAt: daysAgoSync(1),
+      hotspots: [
+        { id: 'hs-7', productId: 'prod-11', xPercent: 50, yPercent: 45, label: 'Vestido Seda Bordô' },
+      ],
+      createdBy: 'SYSTEM_SEED',
+      createdAt: daysAgoSync(1),
+      updatedAt: daysAgoSync(1),
+    },
+  ];
 
-    await db
-      .insert(editorialPosts)
-      .values([
+  const existingLookbookRows = await db.select().from(editorialPosts);
+  if (existingLookbookRows.length === 0) {
+    await db.insert(editorialPosts).values(seedLookbookPosts).onConflictDoNothing();
+  } else {
+    const lookMap = new Map(seedLookbookPosts.map((l) => [l.id, l]));
+    for (const row of existingLookbookRows) {
+      if (String(row.coverImageUrl || '').includes('unsplash.com')) {
+        const replacement = lookMap.get(row.id);
+        if (replacement) {
+          await db
+            .update(editorialPosts)
+            .set({ coverImageUrl: replacement.coverImageUrl, hotspots: replacement.hotspots })
+            .where(eq(editorialPosts.id, row.id));
+        }
+      }
+    }
+    await db.insert(editorialPosts).values(seedLookbookPosts).onConflictDoNothing();
+  }
+
+  // Enriquecimento idempotente do catálogo: novas peças (prod-11, prod-12), galeria multi-ângulo e preços completos
+  const prod11Exists = await db.select({ id: products.id }).from(products).where(eq(products.id, 'prod-11')).limit(1);
+  const currentImages = await db.select().from(productImages);
+  const hasUnsplashProductImages = currentImages.some((img) => String(img.url || '').includes('unsplash.com'));
+
+  if (prod11Exists.length === 0 || hasUnsplashProductImages) {
+    await db.transaction(async (tx) => {
+      // 1. Inserir novas peças autorais caso ainda não existam
+      await tx
+        .insert(products)
+        .values([
+          {
+            id: 'prod-11',
+            categoryId: 'cat-1',
+            name: 'Vestido Midi Seda Crepe Assimétrico Bordô',
+            slug: 'vestido-midi-seda-crepe-assimetrico-bordo',
+            description:
+              'Modelagem escultural com um ombro só e drapeado diagonal na cintura que valoriza a silhueta com fluidez impecável. Peça-desejo para eventos noturnos e ocasiões especiais.',
+            fabricDetails: '100% Crepe de Seda Italiana com forro em Georgette de Seda.',
+            careInstructions: 'Lavagem profissional a seco. Não torcer. Guardar em cabide acolchoado.',
+            isActive: true,
+            createdAt: nowSync,
+            updatedAt: nowSync,
+          },
+          {
+            id: 'prod-12',
+            categoryId: 'cat-4',
+            name: 'Conjunto Alfaiataria Marfim Seda & Linho',
+            slug: 'conjunto-alfaiataria-marfim-seda-linho',
+            description:
+              'Produção completa composta por blazer de abotoamento duplo e calça reta em mescla nobre de linho europeu com seda pura. Assinatura atemporal do atelier by Edson Grubert.',
+            fabricDetails: '65% Linho Europeu, 35% Seda Pura. Forro acetinado respirável.',
+            careInstructions: 'Lavagem a seco especializada. Passar com vaporizador vertical.',
+            isActive: true,
+            createdAt: nowSync,
+            updatedAt: nowSync,
+          },
+        ])
+        .onConflictDoNothing();
+
+      // Variantes e estoque para prod-11 e prod-12
+      const extraSpecs = [
         {
-          id: 'look-1',
-          title: 'Composição Alfaiataria & Linho Puro',
-          slug: 'composicao-alfaiataria-linho-puro',
-          subtitle: 'O equilíbrio definitivo entre estrutura e fluidez para compor produções atemporais.',
-          collectionTag: 'Tendência 2026',
-          coverImageUrl: 'https://images.unsplash.com/photo-1515886657613-9f3515b0c78f?auto=format&fit=crop&w=1000&q=85',
-          videoUrl: '',
-          status: 'PUBLISHED',
-          scheduledFor: null,
-          publishedAt: daysAgo(5),
-          hotspots: [
-            { id: 'hs-1', productId: 'prod-8', xPercent: 48, yPercent: 44, label: 'Macacão Pantalona' },
-            { id: 'hs-2', productId: 'prod-4', xPercent: 62, yPercent: 28, label: 'Blazer Linho Misto' },
+          productId: 'prod-11',
+          slug: 'vestido-midi-seda-crepe-assimetrico-bordo',
+          colors: [
+            { name: 'Bordô Atelier', hex: '#652D3C' },
+            { name: 'Ônix Clássico', hex: '#171717' },
           ],
-          createdBy: 'SYSTEM_SEED',
-          createdAt: daysAgo(5),
-          updatedAt: daysAgo(5),
+          sizes: ['36', '38', '40', '42'],
+          priceCents: 64900,
+          promoPriceCents: 56900,
         },
         {
-          id: 'look-2',
-          title: 'Minimalismo Urbano com Trench Sarjado',
-          slug: 'minimalismo-urbano-trench-sarjado',
-          subtitle: 'Tons neutros em areia e marfim com caimento alongado e acabamento impecável.',
-          collectionTag: 'Searchy by Edson Grubert',
-          coverImageUrl: 'https://images.unsplash.com/photo-1544441893-675973e31985?auto=format&fit=crop&w=1000&q=85',
-          videoUrl: '',
-          status: 'PUBLISHED',
-          scheduledFor: null,
-          publishedAt: daysAgo(3),
-          hotspots: [
-            { id: 'hs-3', productId: 'prod-5', xPercent: 52, yPercent: 38, label: 'Trench Coat Sarjado' },
-            { id: 'hs-4', productId: 'prod-3', xPercent: 46, yPercent: 72, label: 'Calça Wide Leg' },
+          productId: 'prod-12',
+          slug: 'conjunto-alfaiataria-marfim-seda-linho',
+          colors: [
+            { name: 'Marfim Luminoso', hex: '#F8F6F1' },
+            { name: 'Areia Dourada', hex: '#D8CBBB' },
           ],
-          createdBy: 'SYSTEM_SEED',
-          createdAt: daysAgo(3),
-          updatedAt: daysAgo(3),
+          sizes: ['36', '38', '40', '42'],
+          priceCents: 89900,
+          promoPriceCents: 78900,
         },
-        {
-          id: 'look-3',
-          title: 'Camisa Seda Pura & Linho Natural',
-          slug: 'camisa-seda-pura-linho-natural',
-          subtitle: 'Texturas nobres para transitar com naturalidade do dia para encontros noturnos.',
-          collectionTag: 'Essenciais',
-          coverImageUrl: 'https://images.unsplash.com/photo-1564257631407-4deb1f99d992?auto=format&fit=crop&w=1000&q=85',
-          videoUrl: '',
-          status: 'PUBLISHED',
-          scheduledFor: null,
-          publishedAt: daysAgo(1),
-          hotspots: [
-            { id: 'hs-5', productId: 'prod-6', xPercent: 50, yPercent: 36, label: 'Camisa Seda Pura' },
-            { id: 'hs-6', productId: 'prod-7', xPercent: 54, yPercent: 70, label: 'Saia Midi Evasê' },
-          ],
-          createdBy: 'SYSTEM_SEED',
-          createdAt: daysAgo(1),
-          updatedAt: daysAgo(1),
-        },
-      ])
-      .onConflictDoNothing();
+      ];
+
+      let extraIdx = 500;
+      const newVariants: any[] = [];
+      const newInventory: any[] = [];
+      for (const spec of extraSpecs) {
+        for (const color of spec.colors) {
+          for (const size of spec.sizes) {
+            const idx = extraIdx++;
+            const variantId = `var-${spec.productId}-${idx}`;
+            const sku = `${spec.slug.slice(0, 3).toUpperCase()}-${color.name.slice(0, 3).toUpperCase()}-${size}-${idx}`;
+            newVariants.push({
+              id: variantId,
+              productId: spec.productId,
+              sku,
+              colorName: color.name,
+              colorHex: color.hex,
+              size,
+              priceCents: spec.priceCents,
+              promoPriceCents: spec.promoPriceCents,
+              barcode: `78900011${idx}9`,
+              weightGrams: 420,
+              heightCm: 5,
+              widthCm: 28,
+              depthCm: 34,
+              isActive: true,
+              createdAt: nowSync,
+            });
+            newInventory.push({
+              id: `inv-${variantId}`,
+              variantId,
+              totalQuantity: size === '36' ? 4 : 9,
+              reservedQuantity: 0,
+              updatedAt: nowSync,
+            });
+          }
+        }
+      }
+      await tx.insert(productVariants).values(newVariants).onConflictDoNothing();
+      await tx.insert(inventory).values(newInventory).onConflictDoNothing();
+
+      // 2. Atualizar URLs Unsplash existentes em product_images para ativos locais + inserir novas fotos
+      const seedImgById = new Map(SEED_GALLERY_IMAGES.map((img) => [img.id, img]));
+      for (const imgRow of currentImages) {
+        if (String(imgRow.url || '').includes('unsplash.com')) {
+          const matched = seedImgById.get(imgRow.id);
+          const fallbackUrl =
+            matched?.url ||
+            SEED_GALLERY_IMAGES.find((s) => s.productId === imgRow.productId)?.url ||
+            IMG_VESTIDO_LINHO;
+          await tx
+            .update(productImages)
+            .set({
+              url: fallbackUrl,
+              altText: matched?.altText || imgRow.altText,
+            })
+            .where(eq(productImages.id, imgRow.id));
+        }
+      }
+      await tx.insert(productImages).values(SEED_GALLERY_IMAGES).onConflictDoNothing();
+
+      // 3. Aplicar faixas de preço e promoções consistentes em todos os tamanhos do acervo
+      const existingVariants = await tx.select().from(productVariants);
+      for (const v of existingVariants) {
+        const targetPricing = PRICE_ENRICHMENT_BY_PRODUCT[v.productId];
+        if (targetPricing) {
+          await tx
+            .update(productVariants)
+            .set({
+              priceCents: targetPricing.priceCents,
+              promoPriceCents: targetPricing.promoPriceCents,
+            })
+            .where(eq(productVariants.id, v.id));
+        }
+      }
+
+      // 4. Avaliações iniciais para as novas peças
+      await tx
+        .insert(reviews)
+        .values([
+          {
+            id: 'rev-7',
+            productId: 'prod-11',
+            userId: 'u-customer-1',
+            userName: 'Helena V.',
+            orderItemId: 'item-seed-1',
+            rating: 5,
+            fitFeedback: 'TRUE_TO_SIZE',
+            title: 'Caimento luxuoso e cor bordô profunda',
+            comment: 'O drapeado assimétrico alonga a silhueta sem marcar. Seda leve com movimento lindo.',
+            purchasedSize: '38 (Bordô Atelier)',
+            isVerifiedPurchase: true,
+            createdAt: daysAgoSync(2),
+          },
+          {
+            id: 'rev-8',
+            productId: 'prod-12',
+            userId: 'u-customer-1',
+            userName: 'Clarice R.',
+            orderItemId: 'item-seed-3',
+            rating: 5,
+            fitFeedback: 'TRUE_TO_SIZE',
+            title: 'Conjunto impecável em marfim',
+            comment: 'Usei o blazer e a calça juntos e separados. Tecido fresco e acabamento digno de alta costura.',
+            purchasedSize: '38 (Marfim Luminoso)',
+            isVerifiedPurchase: true,
+            createdAt: daysAgoSync(1),
+          },
+        ])
+        .onConflictDoNothing();
+    });
   }
 
   const existingMovements = await db.select({ total: count() }).from(inventoryMovements);
@@ -386,7 +724,7 @@ async function runSeed(): Promise<void> {
         title: 'Searchy • Nova Coleção',
         subtitle: 'Design autoral by Edson Grubert em Linho, Alfaiataria & Seda',
         tag: 'BY EDSON GRUBERT',
-        img: 'https://images.unsplash.com/photo-1490481651871-ab68de25d43d?auto=format&fit=crop&w=1200&q=85',
+        img: IMG_HERO_COLLECTION,
         linkCategory: 'vestidos-macacoes',
         isActive: true,
       },
@@ -395,17 +733,17 @@ async function runSeed(): Promise<void> {
         title: 'Alta Alfaiataria Brasileira',
         subtitle: 'Modelagem sofisticada e tecidos nobres com caimento impecável',
         tag: 'CUPOM PRIMEIRACOMPRA',
-        img: 'https://images.unsplash.com/photo-1515886657613-9f3515b0c78f?auto=format&fit=crop&w=1200&q=85',
+        img: IMG_BLAZER_ALFAIATARIA,
         linkCategory: 'calcas-alfaiataria',
         isActive: true,
       },
       {
         id: 'banner-3',
-        title: 'Elegância Minimalista',
-        subtitle: 'Cortes atemporais e tecidos naturais para mulheres autênticas',
+        title: 'Noite & Seda Crepe Bordô',
+        subtitle: 'Cortes assimétricos e peças únicas com assinatura do Atelier',
         tag: 'EDIÇÃO LIMITADA',
-        img: 'https://images.unsplash.com/photo-1539109136881-3be0616acf4b?auto=format&fit=crop&w=1200&q=85',
-        linkCategory: 'casacos-blazers',
+        img: IMG_VESTIDO_BORDO,
+        linkCategory: 'vestidos-macacoes',
         isActive: true,
       },
     ],
@@ -513,8 +851,7 @@ async function runSeed(): Promise<void> {
           name: 'Vestidos & Macacões',
           slug: 'vestidos-macacoes',
           description: 'Peças únicas fluidas e de alfaiataria em linho e seda.',
-          imageUrl:
-            'https://images.unsplash.com/photo-1572804013309-59a88b7e92f1?auto=format&fit=crop&w=300&q=80',
+          imageUrl: IMG_VESTIDO_LINHO,
           position: 1,
           isActive: true,
           createdAt: now,
@@ -538,8 +875,7 @@ async function runSeed(): Promise<void> {
           name: 'Blusas, Camisas & Tops',
           slug: 'blusas-camisas',
           description: 'Algodão egípcio puro, viscose encorpada e camisas de botão.',
-          imageUrl:
-            'https://images.unsplash.com/photo-1521572163474-6864f9cf17ab?auto=format&fit=crop&w=300&q=80',
+          imageUrl: IMG_CAMISA_SEDA,
           position: 2,
           isActive: true,
           createdAt: now,
@@ -562,8 +898,7 @@ async function runSeed(): Promise<void> {
           name: 'Calças & Alfaiataria',
           slug: 'calcas-alfaiataria',
           description: 'Wide leg estruturada, pantalonas e cortes retos com caimento impecável.',
-          imageUrl:
-            'https://images.unsplash.com/photo-1509631179647-0177331693ae?auto=format&fit=crop&w=300&q=80',
+          imageUrl: IMG_BLAZER_ALFAIATARIA,
           position: 3,
           isActive: true,
           createdAt: now,
@@ -586,8 +921,7 @@ async function runSeed(): Promise<void> {
           name: 'Casacos & Blazers',
           slug: 'casacos-blazers',
           description: 'Blazers de corte impecável, trench coats e alfaiataria invernal.',
-          imageUrl:
-            'https://images.unsplash.com/photo-1539109136881-3be0616acf4b?auto=format&fit=crop&w=300&q=80',
+          imageUrl: IMG_TRENCH_LOOK,
           position: 4,
           isActive: true,
           createdAt: now,
@@ -609,8 +943,7 @@ async function runSeed(): Promise<void> {
           name: 'Saias & Shorts',
           slug: 'saias-shorts',
           description: 'Saias midi plissadas, evasê e shorts com cinto faixa em tecidos naturais.',
-          imageUrl:
-            'https://images.unsplash.com/photo-1583496661160-fb5886a0aaaa?auto=format&fit=crop&w=300&q=80',
+          imageUrl: IMG_CAMISA_SEDA,
           position: 5,
           isActive: true,
           createdAt: now,
@@ -762,6 +1095,32 @@ async function runSeed(): Promise<void> {
         createdAt: now,
         updatedAt: now,
       },
+      {
+        id: 'prod-11',
+        categoryId: 'cat-1',
+        name: 'Vestido Midi Seda Crepe Assimétrico Bordô',
+        slug: 'vestido-midi-seda-crepe-assimetrico-bordo',
+        description:
+          'Modelagem escultural com um ombro só e drapeado diagonal na cintura que valoriza a silhueta com fluidez impecável. Peça-desejo para eventos noturnos e ocasiões especiais.',
+        fabricDetails: '100% Crepe de Seda Italiana com forro em Georgette de Seda.',
+        careInstructions: 'Lavagem profissional a seco. Não torcer. Guardar em cabide acolchoado.',
+        isActive: true,
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: 'prod-12',
+        categoryId: 'cat-4',
+        name: 'Conjunto Alfaiataria Marfim Seda & Linho',
+        slug: 'conjunto-alfaiataria-marfim-seda-linho',
+        description:
+          'Produção completa composta por blazer de abotoamento duplo e calça reta em mescla nobre de linho europeu com seda pura. Assinatura atemporal do atelier by Edson Grubert.',
+        fabricDetails: '65% Linho Europeu, 35% Seda Pura. Forro acetinado respirável.',
+        careInstructions: 'Lavagem a seco especializada. Passar com vaporizador vertical.',
+        isActive: true,
+        createdAt: now,
+        updatedAt: now,
+      },
     ];
 
     await tx.insert(products).values(productRows).onConflictDoNothing();
@@ -794,7 +1153,7 @@ async function runSeed(): Promise<void> {
             colorHex: color.hex,
             size,
             priceCents: basePriceCents,
-            promoPriceCents: size === '36' || size === 'PP' ? promoPriceCents : null,
+            promoPriceCents,
             barcode: `78900011${idx}9`,
             weightGrams: 350,
             heightCm: 4,
@@ -819,29 +1178,29 @@ async function runSeed(): Promise<void> {
       { name: 'Areia Natural', hex: '#E6D7C3' },
       { name: 'Preto Noir', hex: '#111111' },
       { name: 'Terracota Solar', hex: '#C2593F' },
-    ], ['36', '38', '40', '42'], 45900, 39900, (s) => (s === '36' ? 2 : 10));
+    ], ['36', '38', '40', '42'], 45900, 38900, (s) => (s === '36' ? 2 : 10));
 
     addVariants('prod-2', 'camiseta-oversized-algodao-egipcio', [
       { name: 'Branco Giz', hex: '#FAF9F6' },
       { name: 'Preto Profundo', hex: '#0A0A0A' },
       { name: 'Verde Sálvia', hex: '#879F84' },
-    ], ['P', 'M', 'G', 'GG'], 18900, null, () => 20);
+    ], ['P', 'M', 'G', 'GG'], 19900, 16900, () => 20);
 
     addVariants('prod-3', 'calca-alfaiataria-wide-leg-pregas', [
       { name: 'Preto Clássico', hex: '#0D0D0D' },
       { name: 'Cru Alfaiataria', hex: '#ECE7DE' },
-    ], ['36', '38', '40', '42', '44'], 38900, 34900, (s) => (s === '42' ? 1 : 8));
+    ], ['36', '38', '40', '42', '44'], 41900, 34900, (s) => (s === '42' ? 1 : 8));
 
     addVariants('prod-4', 'blazer-estruturado-linho-misto-abotoamento-duplo', [
       { name: 'Bege Camel', hex: '#C19A6B' },
       { name: 'Off-White Puro', hex: '#FDFBF7' },
       { name: 'Azul Marinho Real', hex: '#1D2A44' },
-    ], ['36', '38', '40', '42'], 68900, null, () => 7);
+    ], ['36', '38', '40', '42'], 68900, 58900, () => 7);
 
     addVariants('prod-5', 'trench-coat-classico-sarjado-cinto-fivela', [
       { name: 'Cáqui Clássico', hex: '#C3B091' },
       { name: 'Preto Grafite', hex: '#1C1C1C' },
-    ], ['36', '38', '40', '42'], 79900, 72900, () => 6);
+    ], ['36', '38', '40', '42'], 82900, 72900, () => 6);
 
     addVariants('prod-6', 'camisa-manga-longa-seda-pura-carcela-oculta', [
       { name: 'Pérola Natural', hex: '#EAE6DF' },
@@ -851,46 +1210,38 @@ async function runSeed(): Promise<void> {
     addVariants('prod-7', 'saia-midi-evase-linho-puro-botoes-tartaruga', [
       { name: 'Linho Cru', hex: '#E8DCC4' },
       { name: 'Verde Oliva', hex: '#556B2F' },
-    ], ['36', '38', '40', '42'], 36900, null, () => 12);
+    ], ['36', '38', '40', '42'], 38900, 32900, () => 12);
 
     addVariants('prod-8', 'macacao-pantalona-decote-v-costas-abertas', [
       { name: 'Preto Escultural', hex: '#111111' },
       { name: 'Terracota Argila', hex: '#A75D47' },
-    ], ['36', '38', '40', '42'], 52900, 47900, () => 8);
+    ], ['36', '38', '40', '42'], 55900, 47900, () => 8);
 
     addVariants('prod-9', 'shorts-alfaiataria-pregas-faixa-linho', [
       { name: 'Linho Areia', hex: '#DECBB5' },
       { name: 'Azul Petróleo', hex: '#1F3438' },
-    ], ['36', '38', '40', '42'], 27900, null, () => 14);
+    ], ['36', '38', '40', '42'], 28900, 24900, () => 14);
 
     addVariants('prod-10', 'regata-canelada-tricot-fio-nobre-pima', [
       { name: 'Off-White', hex: '#FDFCF7' },
       { name: 'Preto Básico', hex: '#000000' },
       { name: 'Marrom Canela', hex: '#8B4513' },
-    ], ['PP', 'P', 'M', 'G'], 14900, null, () => 25);
+    ], ['PP', 'P', 'M', 'G'], 15900, null, () => 25);
+
+    addVariants('prod-11', 'vestido-midi-seda-crepe-assimetrico-bordo', [
+      { name: 'Bordô Atelier', hex: '#652D3C' },
+      { name: 'Ônix Clássico', hex: '#171717' },
+    ], ['36', '38', '40', '42'], 64900, 56900, (s) => (s === '36' ? 4 : 9));
+
+    addVariants('prod-12', 'conjunto-alfaiataria-marfim-seda-linho', [
+      { name: 'Marfim Luminoso', hex: '#F8F6F1' },
+      { name: 'Areia Dourada', hex: '#D8CBBB' },
+    ], ['36', '38', '40', '42'], 89900, 78900, (s) => (s === '36' ? 4 : 8));
 
     await tx.insert(productVariants).values(variantRows).onConflictDoNothing();
     await tx.insert(inventory).values(inventoryRows).onConflictDoNothing();
 
-    const imageRows = [
-      { id: 'img-prod-1-1', productId: 'prod-1', variantId: null, url: 'https://images.unsplash.com/photo-1572804013309-59a88b7e92f1?auto=format&fit=crop&w=1000&q=85', altText: 'Vestido Midi Linho Puro Areia Natural em modelo', position: 1, isCover: true, isModelPhoto: true },
-      { id: 'img-prod-1-2', productId: 'prod-1', variantId: null, url: 'https://images.unsplash.com/photo-1515372039744-b8f02a3ae446?auto=format&fit=crop&w=1000&q=85', altText: 'Detalhe do linho e fenda lateral do vestido midi', position: 2, isCover: false, isModelPhoto: true },
-      { id: 'img-prod-2-1', productId: 'prod-2', variantId: null, url: 'https://images.unsplash.com/photo-1521572163474-6864f9cf17ab?auto=format&fit=crop&w=1000&q=85', altText: 'Camiseta Oversized Algodão Egípcio em modelo Searchy', position: 1, isCover: true, isModelPhoto: true },
-      { id: 'img-prod-2-2', productId: 'prod-2', variantId: null, url: 'https://images.unsplash.com/photo-1503342394128-c104d54dba01?auto=format&fit=crop&w=1000&q=85', altText: 'Camiseta Oversized Preta Searchy', position: 2, isCover: false, isModelPhoto: true },
-      { id: 'img-prod-3-1', productId: 'prod-3', variantId: null, url: 'https://images.unsplash.com/photo-1509631179647-0177331693ae?auto=format&fit=crop&w=1000&q=85', altText: 'Calça Alfaiataria Wide Leg em modelo', position: 1, isCover: true, isModelPhoto: true },
-      { id: 'img-prod-3-2', productId: 'prod-3', variantId: null, url: 'https://images.unsplash.com/photo-1551803091-e20673f15770?auto=format&fit=crop&w=1000&q=85', altText: 'Cós e pregas frontais da calça de alfaiataria', position: 2, isCover: false, isModelPhoto: true },
-      { id: 'img-prod-4-1', productId: 'prod-4', variantId: null, url: 'https://images.unsplash.com/photo-1539109136881-3be0616acf4b?auto=format&fit=crop&w=1000&q=85', altText: 'Blazer Estruturado em Linho Misto Bege Camel em modelo', position: 1, isCover: true, isModelPhoto: true },
-      { id: 'img-prod-4-2', productId: 'prod-4', variantId: null, url: 'https://images.unsplash.com/photo-1584273143981-41c073dfe8f8?auto=format&fit=crop&w=1000&q=85', altText: 'Detalhe dos botões madrepérola do blazer', position: 2, isCover: false, isModelPhoto: true },
-      { id: 'img-prod-5-1', productId: 'prod-5', variantId: null, url: 'https://images.unsplash.com/photo-1544441893-675973e31985?auto=format&fit=crop&w=1000&q=85', altText: 'Trench Coat Clássico Sarjado Cáqui', position: 1, isCover: true, isModelPhoto: true },
-      { id: 'img-prod-5-2', productId: 'prod-5', variantId: null, url: 'https://images.unsplash.com/photo-1495385794356-15371f348c31?auto=format&fit=crop&w=1000&q=85', altText: 'Trench Coat vista aberta com forro', position: 2, isCover: false, isModelPhoto: true },
-      { id: 'img-prod-6-1', productId: 'prod-6', variantId: null, url: 'https://images.unsplash.com/photo-1564257631407-4deb1f99d992?auto=format&fit=crop&w=1000&q=85', altText: 'Camisa Manga Longa Seda Pura Pérola Searchy', position: 1, isCover: true, isModelPhoto: true },
-      { id: 'img-prod-7-1', productId: 'prod-7', variantId: null, url: 'https://images.unsplash.com/photo-1583496661160-fb5886a0aaaa?auto=format&fit=crop&w=1000&q=85', altText: 'Saia Midi Evasê Linho Puro com Botões Tartaruga', position: 1, isCover: true, isModelPhoto: true },
-      { id: 'img-prod-8-1', productId: 'prod-8', variantId: null, url: 'https://images.unsplash.com/photo-1515886657613-9f3515b0c78f?auto=format&fit=crop&w=1000&q=85', altText: 'Macacão Pantalona Preto com Costas Abertas', position: 1, isCover: true, isModelPhoto: true },
-      { id: 'img-prod-9-1', productId: 'prod-9', variantId: null, url: 'https://images.unsplash.com/photo-1594633312681-425c7b97ccd1?auto=format&fit=crop&w=1000&q=85', altText: 'Shorts de alfaiataria em linho com pregas', position: 1, isCover: true, isModelPhoto: true },
-      { id: 'img-prod-10-1', productId: 'prod-10', variantId: null, url: 'https://images.unsplash.com/photo-1503342217505-b0a15ec3261c?auto=format&fit=crop&w=1000&q=85', altText: 'Regata Canelada Tricot Algodão Pima Peruano', position: 1, isCover: true, isModelPhoto: true },
-    ];
-
-    await tx.insert(productImages).values(imageRows).onConflictDoNothing();
+    await tx.insert(productImages).values(SEED_GALLERY_IMAGES).onConflictDoNothing();
 
     await tx
       .insert(coupons)

@@ -10,9 +10,12 @@ interface ProductCardProps {
     description: string;
     fabricDetails: string;
     coverImage: string;
+    images?: string[];
     minPriceCents: number;
     maxPriceCents: number;
     minPriceFormatted: string;
+    pixPriceCents?: number;
+    promoPercent?: number;
     colors: { name: string; hex: string }[];
     sizes: string[];
     variantCount: number;
@@ -22,7 +25,16 @@ interface ProductCardProps {
 
 export const ProductCard: React.FC<ProductCardProps> = ({ product, onSelect }) => {
   const hasPromo = product.minPriceCents < product.maxPriceCents;
+  const promoPercent =
+    product.promoPercent && product.promoPercent > 0
+      ? product.promoPercent
+      : hasPromo && product.maxPriceCents > 0
+      ? Math.round(((product.maxPriceCents - product.minPriceCents) / product.maxPriceCents) * 100)
+      : 0;
   const installments = Math.round(product.minPriceCents / 6);
+  const pixCents = product.pixPriceCents ?? Math.round(product.minPriceCents * 0.95);
+  const secondaryImage =
+    product.images?.find((url) => url && url !== product.coverImage) || null;
 
   return (
     <article
@@ -37,9 +49,18 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, onSelect }) =
           className="w-full h-full object-cover object-center group-hover:scale-[1.03] transition-transform duration-500 ease-out"
         />
 
-        {hasPromo && (
-          <span className="absolute top-3 left-3 bg-[#652D3C] text-[#F8F6F1] text-[10px] tracking-widest uppercase font-medium px-2.5 py-0.5 rounded-xs">
-            Seleção Especial
+        {secondaryImage && (
+          <BoutiqueImage
+            src={secondaryImage}
+            alt={`${product.name} - vista alternativa`}
+            fallbackLabel={product.name}
+            className="hidden sm:block absolute inset-0 w-full h-full object-cover object-center opacity-0 group-hover:opacity-100 transition-opacity duration-500 ease-out"
+          />
+        )}
+
+        {hasPromo && promoPercent > 0 && (
+          <span className="absolute top-3 left-3 bg-[#652D3C] text-[#F8F6F1] text-[10px] tracking-widest uppercase font-semibold px-2.5 py-0.5 rounded-xs tabular-nums">
+            -{promoPercent}% OFF
           </span>
         )}
 
@@ -62,17 +83,27 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, onSelect }) =
           </h3>
         </div>
 
-        <div className="pt-2 border-t border-[var(--searchy-border)] flex items-baseline justify-between">
+        <div className="pt-2 border-t border-[var(--searchy-border)] flex items-baseline justify-between gap-2">
           <div>
-            <span className="text-[15px] font-semibold text-[#171717] tabular-nums">
-              {product.minPriceFormatted}
+            <div className="flex items-baseline gap-2">
+              <span className="text-[15px] font-semibold text-[#171717] tabular-nums">
+                {product.minPriceFormatted}
+              </span>
+              {hasPromo && (
+                <span className="text-[11px] text-[#5C574F]/70 line-through tabular-nums">
+                  {formatBRL(product.maxPriceCents)}
+                </span>
+              )}
+            </div>
+            <span className="block text-[11px] font-medium text-[#652D3C] tabular-nums">
+              {formatBRL(pixCents)} no PIX
             </span>
             <span className="block text-[11px] text-[#5C574F] tabular-nums">
               6x de {formatBRL(installments)} sem juros
             </span>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 shrink-0">
             {product.colors.slice(0, 4).map((c, i) => (
               <span
                 key={i}

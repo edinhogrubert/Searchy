@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { formatBRL } from '../../shared/domain/money.ts';
 import { CategoryItem } from '../types.ts';
 import { BoutiqueImage } from './BoutiqueImage.tsx';
 
@@ -28,13 +29,13 @@ export const CategoryBrowserView: React.FC<CategoryBrowserViewProps> = ({
   const currentCat = activeCategories.find(c => c.slug === activeCategorySlug) || activeCategories[0];
 
   const filteredProducts = products.filter(p => {
-    if (currentCat) {
-      if (p.categoryId === currentCat.id) return true;
+    if (currentCat && p.categoryId === currentCat.id) {
+      return true;
     }
     if (activeCategorySlug === 'vestidos-macacoes') return p.slug.includes('vestido') || p.slug.includes('macacao');
     if (activeCategorySlug === 'calcas-alfaiataria') return p.slug.includes('calca');
     if (activeCategorySlug === 'blusas-camisas') return p.slug.includes('camiseta') || p.slug.includes('camisa') || p.slug.includes('regata');
-    if (activeCategorySlug === 'casacos-blazers') return p.slug.includes('blazer') || p.slug.includes('trench');
+    if (activeCategorySlug === 'casacos-blazers') return p.slug.includes('blazer') || p.slug.includes('trench') || p.slug.includes('conjunto');
     if (activeCategorySlug === 'saias-shorts') return p.slug.includes('saia') || p.slug.includes('shorts');
     return false;
   });
@@ -71,30 +72,49 @@ export const CategoryBrowserView: React.FC<CategoryBrowserViewProps> = ({
         </div>
 
         <div className="grid grid-cols-2 md:grid-cols-3 gap-3 sm:gap-5">
-          {filteredProducts.map((prod) => (
-            <article
-              key={prod.id}
-              onClick={() => onSelectProduct(prod.slug)}
-              className="bg-[#FFFDF9] border border-[var(--searchy-border)] rounded-sm overflow-hidden cursor-pointer group hover:border-[var(--searchy-border-strong)] transition-colors"
-            >
-              <div className="aspect-[3/4] bg-[#EDE6DB] overflow-hidden">
-                <BoutiqueImage
-                  src={prod.coverImage}
-                  alt={prod.name}
-                  fallbackLabel={prod.name}
-                  className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
-                />
-              </div>
-              <div className="p-2.5 sm:p-3">
-                <h3 className="font-serif text-sm text-[#171717] line-clamp-1">
-                  {prod.name}
-                </h3>
-                <span className="text-xs font-semibold text-[#171717] tabular-nums block mt-1">
-                  {prod.minPriceFormatted}
-                </span>
-              </div>
-            </article>
-          ))}
+          {filteredProducts.map((prod) => {
+            const hasPromo = prod.minPriceCents < prod.maxPriceCents;
+            const pixCents = prod.pixPriceCents ?? Math.round(prod.minPriceCents * 0.95);
+            return (
+              <article
+                key={prod.id}
+                onClick={() => onSelectProduct(prod.slug)}
+                className="bg-[#FFFDF9] border border-[var(--searchy-border)] rounded-sm overflow-hidden cursor-pointer group hover:border-[var(--searchy-border-strong)] transition-colors"
+              >
+                <div className="relative aspect-[3/4] bg-[#EDE6DB] overflow-hidden">
+                  <BoutiqueImage
+                    src={prod.coverImage}
+                    alt={prod.name}
+                    fallbackLabel={prod.name}
+                    className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                  />
+                  {hasPromo && prod.promoPercent > 0 && (
+                    <span className="absolute top-2 left-2 bg-[#652D3C] text-[#F8F6F1] text-[10px] font-semibold px-1.5 py-0.5 rounded-xs tabular-nums">
+                      -{prod.promoPercent}%
+                    </span>
+                  )}
+                </div>
+                <div className="p-2.5 sm:p-3">
+                  <h3 className="font-serif text-sm text-[#171717] line-clamp-1">
+                    {prod.name}
+                  </h3>
+                  <div className="flex items-baseline gap-1.5 mt-1">
+                    <span className="text-xs font-semibold text-[#171717] tabular-nums">
+                      {prod.minPriceFormatted}
+                    </span>
+                    {hasPromo && (
+                      <span className="text-[10px] text-[#5C574F]/75 line-through tabular-nums">
+                        {formatBRL(prod.maxPriceCents)}
+                      </span>
+                    )}
+                  </div>
+                  <span className="text-[10px] text-[#652D3C] font-medium tabular-nums block">
+                    {formatBRL(pixCents)} no PIX
+                  </span>
+                </div>
+              </article>
+            );
+          })}
         </div>
       </div>
     </div>

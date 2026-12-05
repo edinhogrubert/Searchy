@@ -1,3 +1,5 @@
+import type { EmbeddingConfig } from '../shared/domain/embeddingConfig.ts';
+
 export interface ProductVariant {
   id: string;
   productId: string;
@@ -132,6 +134,12 @@ export interface StoreSettings {
   };
   freeShippingThresholdCents: number;
   heroBanners: HeroBanner[];
+  embeddingFeatures?: {
+    enabled: boolean;
+    semanticSearchEnabled: boolean;
+    visualSearchEnabled: boolean;
+    recommendationsEnabled: boolean;
+  };
 }
 
 export interface CategoryItem {
@@ -217,3 +225,91 @@ export interface LiveSessionData {
   activeProduct?: LiveActiveProduct | null;
   chatMessages: LiveChatMessage[];
 }
+
+export interface EmbeddingCoverageStats {
+  totalActiveProducts: number;
+  readyCount: number;
+  pendingCount: number;
+  errorCount: number;
+  lastUpdatedAt: string | null;
+  hasApiKeyConfigured: boolean;
+  model: string;
+  storedDimension: number | null;
+  dailyCallsToday: number;
+  queryCacheSize: number;
+  config: EmbeddingConfig;
+}
+
+export interface ProductRecommendationsPayload {
+  completeLook: any[];
+  similar: any[];
+  poweredByEmbeddings: boolean;
+  disabled?: boolean;
+}
+
+export interface UsageFootprintSnapshot {
+  measuredAt: string;
+  storage: {
+    databaseBytes: number;
+    databaseFiles: number;
+    catalogAssetsBytes: number;
+    catalogImageCount: number;
+    uploadsBytes: number;
+    uploadsFiles: number;
+    vectorsJsonBytes: number;
+    totalAppBytes: number;
+    avgImageBytes: number;
+  };
+  catalog: {
+    activeProducts: number;
+    totalProducts: number;
+    productImagesCount: number;
+    mediaAssetsCount: number;
+    ordersCount: number;
+    catalogApiPayloadBytes: number;
+    estimatedVisitPayloadBytes: number;
+  };
+  embeddings: {
+    enabled: boolean;
+    hasApiKeyConfigured: boolean;
+    readyVectors: number;
+    storedDimension: number | null;
+    configuredDimension: number;
+    includeProductImageInIndex: boolean;
+    dailyCallsToday: number;
+    dailyRequestSoftLimit: number;
+    queryCacheSize: number;
+    avgTextTokensPerProduct: number;
+    avgTotalTokensPerProduct: number;
+    estimatedFullCatalogIndexTokens: number;
+  };
+}
+
+export interface UsageBenchmarkResult {
+  ranAt: string;
+  mode: 'local_simulation' | 'local_plus_live_probe';
+  simulatedSearches: number;
+  externalApiCallsUsedInBatch: number;
+  catalogReadMs: number;
+  vectorScanTotalMs: number;
+  avgVectorSearchMs: number;
+  keywordScanTotalMs: number;
+  avgKeywordSearchMs: number;
+  estimatedOpsPerSecond: number;
+  avgSearchResponseBytes: number;
+  vectorDimensionsUsed: number;
+  indexedVectorsScanned: number;
+  estimatedTokensPerTextSearch: number;
+  estimatedTokensPerVisualSearch: number;
+  liveProbe: {
+    requested: boolean;
+    executed: boolean;
+    reason: string;
+    latencyMs: number | null;
+    dimensions: number | null;
+    dailyCallsToday: number;
+    dailyRequestSoftLimit: number;
+  };
+}
+
+

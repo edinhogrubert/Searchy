@@ -7,6 +7,7 @@ import {
   jsonb,
 } from 'drizzle-orm/pg-core';
 import type { StudioLayoutState } from '../shared/domain/studio.ts';
+import type { EmbeddingConfig } from '../shared/domain/embeddingConfig.ts';
 
 export type UserRole = 'OWNER' | 'EDITOR' | 'OPERATOR' | 'CUSTOMER';
 
@@ -37,6 +38,7 @@ export interface StoreSettingsConfig {
     linkCategory?: string;
     isActive: boolean;
   }[];
+  embeddingSettings?: EmbeddingConfig;
 }
 
 export interface SizeChartTemplate {
@@ -446,5 +448,20 @@ export const wishlistItems = pgTable('wishlist_items', {
     .notNull()
     .references(() => products.id, { onDelete: 'cascade' }),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export type EmbeddingStatus = 'READY' | 'PENDING' | 'ERROR';
+
+export const productEmbeddings = pgTable('product_embeddings', {
+  productId: text('product_id')
+    .primaryKey()
+    .references(() => products.id, { onDelete: 'cascade' }),
+  model: text('model').notNull().default('gemini-embedding-2'),
+  dimensions: integer('dimensions').notNull().default(0),
+  vector: jsonb('vector').$type<number[]>().notNull().default([]),
+  contentHash: text('content_hash').notNull(),
+  status: text('status').$type<EmbeddingStatus>().notNull().default('PENDING'),
+  errorMessage: text('error_message'),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });
 

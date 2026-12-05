@@ -95,8 +95,7 @@ export const LookbookManagerView: React.FC<LookbookManagerViewProps> = ({
       title: '',
       subtitle: '',
       collectionTag: 'Searchy Editorial',
-      coverImageUrl:
-        'https://images.unsplash.com/photo-1515886657613-9f3515b0c78f?auto=format&fit=crop&w=1000&q=85',
+      coverImageUrl: '/src/assets/images/product_vestido_bordo_1796440654301.jpg',
       videoUrl: '',
       status: 'PUBLISHED',
       scheduledFor: null,

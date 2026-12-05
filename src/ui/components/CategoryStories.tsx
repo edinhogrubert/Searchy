@@ -18,19 +18,19 @@ export const CategoryStories: React.FC<CategoryStoriesProps> = ({
       id: 'alfaiataria',
       slug: 'calcas-alfaiataria',
       name: 'Alfaiataria',
-      img: 'https://images.unsplash.com/photo-1509631179647-0177331693ae?auto=format&fit=crop&w=600&q=85',
+      img: '/src/assets/images/product_alfaiataria_blazer_1796440652241.jpg',
     },
     {
       id: 'vestidos',
       slug: 'vestidos-macacoes',
       name: 'Vestidos',
-      img: 'https://images.unsplash.com/photo-1572804013309-59a88b7e92f1?auto=format&fit=crop&w=600&q=85',
+      img: '/src/assets/images/product_vestido_bordo_1796440654301.jpg',
     },
     {
       id: 'essenciais',
       slug: 'blusas-camisas',
       name: 'Essenciais',
-      img: 'https://images.unsplash.com/photo-1564257631407-4deb1f99d992?auto=format&fit=crop&w=600&q=85',
+      img: '/src/assets/images/product_camisa_seda_1796440652111.jpg',
     },
   ];
 

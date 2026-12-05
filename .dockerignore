@@ -1,0 +1,10 @@
+node_modules
+dist
+dist-server
+data
+uploads
+backups
+.env
+.git
+.aistudio
+*.log

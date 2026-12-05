@@ -41,7 +41,9 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
 }) => {
   const { user, authFetch } = useAuth();
   const [product, setProduct] = useState<ProductDetail | null>(null);
-  const [relatedProducts, setRelatedProducts] = useState<any[]>([]);
+  const [completeLook, setCompleteLook] = useState<any[]>([]);
+  const [similarProducts, setSimilarProducts] = useState<any[]>([]);
+  const [poweredByEmbeddings, setPoweredByEmbeddings] = useState(false);
   const [loading, setLoading] = useState(true);
   const [selectedColor, setSelectedColor] = useState<string>('');
   const [selectedSize, setSelectedSize] = useState<string>('');
@@ -84,16 +86,27 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
             setSelectedSize(prod.variants[0].size);
           }
 
-          if (prod.categoryId) {
-            fetch(`/api/v1/products?category=${prod.categoryId}&limit=4`)
-              .then((r) => r.json())
-              .then((d) => {
-                if (d.success && d.data) {
-                  setRelatedProducts(d.data.filter((p: any) => p.slug !== prod.slug).slice(0, 4));
-                }
-              })
-              .catch(() => {});
-          }
+          fetch(`/api/v1/products/${prod.slug}/recommendations`)
+            .then((r) => r.json())
+            .then((recData) => {
+              if (recData.success && recData.data) {
+                setCompleteLook(recData.data.completeLook || []);
+                setSimilarProducts(recData.data.similar || []);
+                setPoweredByEmbeddings(Boolean(recData.data.poweredByEmbeddings));
+              }
+            })
+            .catch(() => {
+              if (prod.categoryId) {
+                fetch(`/api/v1/products?category=${prod.categoryId}&limit=4`)
+                  .then((r) => r.json())
+                  .then((d) => {
+                    if (d.success && d.data) {
+                      setSimilarProducts(d.data.filter((p: any) => p.slug !== prod.slug).slice(0, 4));
+                    }
+                  })
+                  .catch(() => {});
+              }
+            });
         }
       })
       .catch((err) => console.error('Erro ao carregar produto:', err))
@@ -1117,45 +1130,125 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
           </div>
         </div>
 
-        {relatedProducts.length > 0 && (
+        {completeLook.length > 0 && (
           <div className="mt-12 pt-8 border-t border-zinc-200">
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="text-base sm:text-lg font-black text-zinc-900 uppercase tracking-tight">
-                Peças Relacionadas da Coleção
-              </h2>
+            <div className="flex items-end justify-between gap-4 mb-5">
+              <div>
+                <p className="text-[11px] uppercase tracking-[0.2em] text-[#A58B64] font-semibold">
+                  Styling Searchy {poweredByEmbeddings ? '· Afinidade Vetorial' : ''}
+                </p>
+                <h2 className="font-serif text-xl sm:text-2xl text-[#171717] mt-0.5">
+                  Complete o Look
+                </h2>
+                <p className="text-xs text-[#5C574F] mt-0.5">
+                  Peças complementares selecionadas para combinar em textura, silhueta e ocasião.
+                </p>
+              </div>
               <button
                 onClick={onBack}
-                className="text-xs font-bold text-zinc-900 hover:underline flex items-center gap-1"
+                className="text-xs font-semibold text-[#171717] hover:text-[#652D3C] flex items-center gap-1 shrink-0 cursor-pointer"
+              >
+                <span>Ver coleção</span>
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-5">
+              {completeLook.map((rel: any) => (
+                <div
+                  key={rel.id}
+                  onClick={() => {
+                    if (onSelectProduct) onSelectProduct(rel.slug);
+                  }}
+                  className="bg-[#FFFDF9] border border-[var(--searchy-border)] rounded-sm overflow-hidden cursor-pointer group hover:border-[var(--searchy-border-strong)] transition-all"
+                >
+                  <div className="aspect-3/4 w-full bg-[#EDE6DB] overflow-hidden relative">
+                    <img
+                      src={rel.coverImage}
+                      alt={rel.name}
+                      className="w-full h-full object-cover group-hover:scale-103 transition-transform duration-300"
+                    />
+                  </div>
+                  <div className="p-3 space-y-1">
+                    <p className="text-[10px] uppercase tracking-wider text-[#5C574F] truncate">
+                      {rel.categoryName || 'Curadoria Searchy'}
+                    </p>
+                    <h3 className="font-serif text-sm text-[#171717] line-clamp-1 group-hover:text-[#652D3C]">
+                      {rel.name}
+                    </h3>
+                    <div className="flex items-baseline gap-2 pt-0.5 tabular-nums">
+                      <span className="text-xs font-semibold text-[#171717]">
+                        {rel.minPriceFormatted}
+                      </span>
+                      {rel.pixPriceFormatted && (
+                        <span className="text-[11px] text-[#652D3C]">
+                          {rel.pixPriceFormatted} PIX
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {similarProducts.length > 0 && (
+          <div className="mt-10 pt-8 border-t border-zinc-200">
+            <div className="flex items-end justify-between gap-4 mb-5">
+              <div>
+                <p className="text-[11px] uppercase tracking-[0.2em] text-[#5C574F] font-medium">
+                  Alternativas no Acervo
+                </p>
+                <h2 className="font-serif text-xl sm:text-2xl text-[#171717] mt-0.5">
+                  Peças Similares
+                </h2>
+                <p className="text-xs text-[#5C574F] mt-0.5">
+                  Modelagens com caimento, composição ou proposta próximos a esta criação.
+                </p>
+              </div>
+              <button
+                onClick={onBack}
+                className="text-xs font-semibold text-[#171717] hover:text-[#652D3C] flex items-center gap-1 shrink-0 cursor-pointer"
               >
                 <span>Ver toda a coleção</span>
                 <ChevronRight className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
-              {relatedProducts.map((rel: any) => (
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-5">
+              {similarProducts.map((rel: any) => (
                 <div
                   key={rel.id}
                   onClick={() => {
                     if (onSelectProduct) onSelectProduct(rel.slug);
                   }}
-                  className="bg-white border border-zinc-200 rounded-xs overflow-hidden cursor-pointer group hover:border-zinc-400 transition-all"
+                  className="bg-[#FFFDF9] border border-[var(--searchy-border)] rounded-sm overflow-hidden cursor-pointer group hover:border-[var(--searchy-border-strong)] transition-all"
                 >
-                  <div className="aspect-3/4 w-full bg-zinc-100 overflow-hidden relative">
+                  <div className="aspect-3/4 w-full bg-[#EDE6DB] overflow-hidden relative">
                     <img
                       src={rel.coverImage}
                       alt={rel.name}
                       className="w-full h-full object-cover group-hover:scale-103 transition-transform duration-300"
                     />
-                    <span className="absolute top-1.5 left-1.5 bg-zinc-950 text-white text-[9px] font-bold px-1.5 py-0.5 rounded-xs">
-                      {rel.minPriceFormatted}
-                    </span>
                   </div>
-                  <div className="p-2.5">
-                    <h3 className="text-xs font-semibold text-zinc-900 line-clamp-1 group-hover:text-black">
+                  <div className="p-3 space-y-1">
+                    <p className="text-[10px] uppercase tracking-wider text-[#5C574F] truncate">
+                      {rel.fabricDetails ? rel.fabricDetails.split(',')[0] : 'Coleção Autoral'}
+                    </p>
+                    <h3 className="font-serif text-sm text-[#171717] line-clamp-1 group-hover:text-[#652D3C]">
                       {rel.name}
                     </h3>
-                    <p className="text-[11px] text-zinc-500 mt-0.5">{rel.fabricDetails}</p>
+                    <div className="flex items-baseline gap-2 pt-0.5 tabular-nums">
+                      <span className="text-xs font-semibold text-[#171717]">
+                        {rel.minPriceFormatted}
+                      </span>
+                      {rel.pixPriceFormatted && (
+                        <span className="text-[11px] text-[#652D3C]">
+                          {rel.pixPriceFormatted} PIX
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </div>
               ))}

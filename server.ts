@@ -1,12 +1,8 @@
+import 'dotenv/config';
 import express from 'express';
 import path from 'path';
-import { fileURLToPath } from 'url';
-import { createServer as createViteServer } from 'vite';
 import { apiRouter } from './src/server/routes/api.router.ts';
 import { seedDatabaseIfEmpty } from './src/db/seed.ts';
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
 
 const isDev = process.env.NODE_ENV !== 'production';
 const PORT = Number(process.env.PORT) || 3000;
@@ -14,6 +10,7 @@ const PORT = Number(process.env.PORT) || 3000;
 async function bootstrap() {
   await seedDatabaseIfEmpty();
   const app = express();
+  app.set('trust proxy', 1);
 
   // Parsing de JSON e URL Encoded
   app.use(express.json({ limit: '10mb' }));
@@ -48,6 +45,7 @@ async function bootstrap() {
 
   // Integração com Vite (Desenvolvimento vs. Produção)
   if (isDev) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
@@ -58,9 +56,9 @@ async function bootstrap() {
     app.use(vite.middlewares);
   } else {
     // Modo de produção: servir arquivos estáticos construídos
-    const distPath = path.resolve(__dirname, 'dist');
+    const distPath = path.resolve(process.cwd(), 'dist');
     app.use(express.static(distPath));
-    app.get('*', (req, res) => {
+    app.get('*', (_req, res) => {
       res.sendFile(path.resolve(distPath, 'index.html'));
     });
   }

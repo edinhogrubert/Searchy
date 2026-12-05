@@ -34,13 +34,21 @@ import {
   ArrowUp,
   ArrowDown,
   Camera,
+  Activity,
 } from 'lucide-react';
 import { formatBRL } from '../../shared/domain/money.ts';
-import { StoreSettings, HeroBanner, CategoryItem } from '../types.ts';
+import {
+  StoreSettings,
+  HeroBanner,
+  CategoryItem,
+  EmbeddingCoverageStats,
+} from '../types.ts';
 import { useAuth, AuthRole } from '../context/AuthContext.tsx';
 import { SearchyStudioView } from './SearchyStudioView.tsx';
 import { MediaLibraryView, MediaPickerModal } from './MediaLibraryView.tsx';
 import { LookbookManagerView } from './LookbookManagerView.tsx';
+import { EmbeddingAdminPanel } from './EmbeddingAdminPanel.tsx';
+import { UsageEstimatorPanel } from './UsageEstimatorPanel.tsx';
 
 interface AdminDashboardProps {
   onClose: () => void;
@@ -51,6 +59,8 @@ type AdminTab =
   | 'studio'
   | 'settings'
   | 'products'
+  | 'embeddings'
+  | 'usage'
   | 'categories'
   | 'coupons'
   | 'orders'
@@ -97,6 +107,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onClose, onStore
 
   const [productSearch, setProductSearch] = useState('');
   const [productCategoryFilter, setProductCategoryFilter] = useState<string>('all');
+  const [embeddingStats, setEmbeddingStats] = useState<EmbeddingCoverageStats | null>(null);
+  const [reindexingEmbeddings, setReindexingEmbeddings] = useState(false);
 
   const [editingProduct, setEditingProduct] = useState<any | null>(null);
   const [editingCategory, setEditingCategory] = useState<any | null>(null);
@@ -145,6 +157,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onClose, onStore
         resUsers,
         resAudits,
         resMovements,
+        resEmbStatus,
       ] = await Promise.all([
         authFetch('/api/v1/store-settings').then(r => r.json()),
         authFetch('/api/v1/admin/products').then(r => r.json()),
@@ -157,6 +170,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onClose, onStore
         isOwner ? authFetch('/api/v1/admin/users').then(r => r.json()) : Promise.resolve({ success: false }),
         isOwner ? authFetch('/api/v1/admin/audit-logs').then(r => r.json()) : Promise.resolve({ success: false }),
         authFetch('/api/v1/admin/inventory/movements').then(r => r.json()),
+        authFetch('/api/v1/admin/embeddings/status').then(r => r.json()),
       ]);
 
       if (resSettings.success) setSettings(resSettings.data);
@@ -169,6 +183,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onClose, onStore
       if (resUsers.success) setTeamUsers(resUsers.data);
       if (resAudits.success) setAuditLogsList(resAudits.data);
       if (resMovements.success) setInventoryMovements(resMovements.data || []);
+      if (resEmbStatus.success) setEmbeddingStats(resEmbStatus.data);
       if (resLive.success) {
         setLiveSession(resLive.data);
         if (resLive.data.flashDiscountPercent) {
@@ -179,6 +194,50 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onClose, onStore
       console.error('Erro ao carregar dados administrativos:', err);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleReindexEmbeddings = async (force = false) => {
+    if (reindexingEmbeddings) return;
+    setReindexingEmbeddings(true);
+    try {
+      const res = await authFetch('/api/v1/admin/embeddings/reindex', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ force }),
+      });
+      const json = await res.json();
+      if (json.success && json.data) {
+        const d = json.data;
+        if (d.stats) setEmbeddingStats(d.stats);
+        if (d.disabled) {
+          showNotification(
+            'Embeddings estão desativados. Reative na aba IA & Embeddings para indexar.',
+            'error'
+          );
+        } else if (d.quotaExceeded) {
+          showNotification(
+            `Limite diário gratuito atingido (${d.indexedCount} indexadas agora; busca segue usando vetores salvos e catálogo).`,
+            'error'
+          );
+        } else if (d.failedCount > 0 && d.lastError) {
+          showNotification(
+            `${d.indexedCount} indexadas, ${d.skippedCount} atualizadas, ${d.failedCount} com aviso: ${d.lastError}`,
+            'error'
+          );
+        } else {
+          showNotification(
+            `Indexação concluída: ${d.indexedCount} nova(s), ${d.skippedCount} já em dia.`
+          );
+        }
+        await loadAllData();
+      } else {
+        showNotification(json.error?.message || 'Erro ao reindexar catálogo.', 'error');
+      }
+    } catch {
+      showNotification('Erro de conexão ao indexar vetores.', 'error');
+    } finally {
+      setReindexingEmbeddings(false);
     }
   };
 
@@ -315,7 +374,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onClose, onStore
       title: 'Nova Campanha Especial',
       subtitle: 'Design autoral e elegância contemporânea',
       tag: 'NOVA COLEÇÃO',
-      img: 'https://images.unsplash.com/photo-1490481651871-ab68de25d43d?auto=format&fit=crop&w=1200&q=85',
+      img: '/src/assets/images/searchy_hero_collection_1796440651830.jpg',
       linkCategory: '',
       isActive: true,
     };
@@ -349,7 +408,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onClose, onStore
       isActive: true,
       images: [
         {
-          url: 'https://images.unsplash.com/photo-1490481651871-ab68de25d43d?auto=format&fit=crop&w=800&q=85',
+          url: '/src/assets/images/product_vestido_linho_1796440652245.jpg',
           isCover: true,
         },
       ],
@@ -535,7 +594,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onClose, onStore
       name: '',
       slug: '',
       description: '',
-      imageUrl: 'https://images.unsplash.com/photo-1490481651871-ab68de25d43d?auto=format&fit=crop&w=300&q=80',
+      imageUrl: '/src/assets/images/product_vestido_linho_1796440652245.jpg',
       position: categories.length + 1,
       isActive: true,
     });
@@ -1108,6 +1167,30 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onClose, onStore
                 <span>Estoque & Métricas</span>
               </button>
 
+              <button
+                onClick={() => setActiveTab('embeddings')}
+                className={`py-3 px-3 sm:px-4 text-xs font-bold border-b-2 flex items-center gap-2 whitespace-nowrap transition-colors cursor-pointer ${
+                  activeTab === 'embeddings'
+                    ? 'border-[#A58B64] text-white bg-zinc-800/80 font-black'
+                    : 'border-transparent text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                <Sparkles className="w-4 h-4 text-[#A58B64]" />
+                <span>IA & Embeddings</span>
+              </button>
+
+              <button
+                onClick={() => setActiveTab('usage')}
+                className={`py-3 px-3 sm:px-4 text-xs font-bold border-b-2 flex items-center gap-2 whitespace-nowrap transition-colors cursor-pointer ${
+                  activeTab === 'usage'
+                    ? 'border-[#A58B64] text-white bg-zinc-800/80 font-black'
+                    : 'border-transparent text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                <Activity className="w-4 h-4 text-[#A58B64]" />
+                <span>Consumo & Custos</span>
+              </button>
+
               {canEditCatalog && (
                 <button
                   onClick={() => setActiveTab('media')}
@@ -1303,7 +1386,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onClose, onStore
                       onClick={() => {
                         const newImages = [...(editingProduct.images || [])];
                         newImages.push({
-                          url: 'https://images.unsplash.com/photo-1490481651871-ab68de25d43d?auto=format&fit=crop&w=800&q=85',
+                          url: '/src/assets/images/product_vestido_linho_1796440652245.jpg',
                           isCover: newImages.length === 0,
                         });
                         setEditingProduct({ ...editingProduct, images: newImages });
@@ -1651,7 +1734,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onClose, onStore
                     type="text"
                     value={editingCategory.imageUrl || ''}
                     onChange={(e) => setEditingCategory({ ...editingCategory, imageUrl: e.target.value })}
-                    placeholder="https://images.unsplash.com/..."
+                    placeholder="/src/assets/images/product_vestido_linho_1796440652245.jpg"
                     className="flex-1 text-xs p-2.5 border border-zinc-300 rounded-xs font-mono text-[11px]"
                   />
                   <button
@@ -2167,7 +2250,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onClose, onStore
                           alt={banner.title}
                           className="w-full h-full object-cover"
                           onError={(e) => {
-                            (e.target as HTMLImageElement).src = 'https://images.unsplash.com/photo-1490481651871-ab68de25d43d?auto=format&fit=crop&w=400&q=80';
+                            (e.target as HTMLImageElement).src = '/src/assets/images/searchy_hero_collection_1796440651830.jpg';
                           }}
                         />
                         <span className="absolute bottom-1 left-1 text-[9px] bg-black/80 text-white px-1.5 py-0.5 font-mono">
@@ -2412,6 +2495,61 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onClose, onStore
               </div>
             </div>
 
+            {embeddingStats && (
+              <div className="bg-[#FFFDF9] p-4 border border-[var(--searchy-border-strong)] rounded-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <Sparkles className="w-4 h-4 text-[#652D3C]" />
+                    <span className="text-xs font-bold text-[#171717] uppercase tracking-wider">
+                      Busca Semântica & Visual ({embeddingStats.model})
+                    </span>
+                    <span className="text-[11px] font-mono tabular-nums px-2 py-0.5 bg-[#EDE6DB] text-[#171717] rounded-xs">
+                      {embeddingStats.readyCount}/{embeddingStats.totalActiveProducts} indexadas
+                    </span>
+                    {!embeddingStats.config?.enabled && (
+                      <span className="text-[10px] font-bold uppercase px-2 py-0.5 bg-zinc-200 text-zinc-700 rounded-xs">
+                        Desativado
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-[#5C574F]">
+                    {!embeddingStats.config?.enabled
+                      ? 'Embeddings desativados no momento. Reative na aba IA & Embeddings para voltar a indexar.'
+                      : !embeddingStats.hasApiKeyConfigured
+                        ? 'Chave GEMINI_API_KEY ausente no ambiente do servidor; busca opera em modo tradicional até configuração.'
+                        : embeddingStats.pendingCount > 0 || embeddingStats.errorCount > 0
+                          ? `${embeddingStats.pendingCount} pendente(s) · ${embeddingStats.errorCount} erro(s). Novos produtos são indexados automaticamente ao salvar.`
+                          : 'Acervo 100% indexado em banco local PostgreSQL sem consumo extra de cota gratuita.'}
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('embeddings')}
+                    className="px-3 py-2 border border-[var(--searchy-border-strong)] bg-white hover:bg-[#EDE6DB] text-[#171717] text-xs font-bold rounded-xs transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    Configurar IA
+                  </button>
+                  {canEditCatalog && (
+                    <button
+                      type="button"
+                      disabled={reindexingEmbeddings || !embeddingStats.config?.enabled}
+                      onClick={() => handleReindexEmbeddings(false)}
+                      className="px-3.5 py-2 bg-[#171717] hover:bg-[#652D3C] text-[#F8F6F1] text-xs font-bold rounded-xs flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                    >
+                      <RefreshCw
+                        className={`w-3.5 h-3.5 ${reindexingEmbeddings ? 'animate-spin' : ''}`}
+                      />
+                      <span>
+                        {reindexingEmbeddings ? 'Indexando...' : 'Reindexar Acervo IA'}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
             <div className="bg-white border border-zinc-200 rounded-xs overflow-hidden shadow-xs">
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs border-collapse">
@@ -2443,7 +2581,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onClose, onStore
                               alt={prod.name}
                               className="w-10 h-14 object-cover rounded-xs border border-zinc-200 bg-zinc-100"
                               onError={(e) => {
-                                (e.target as HTMLImageElement).src = 'https://images.unsplash.com/photo-1490481651871-ab68de25d43d?auto=format&fit=crop&w=150&q=80';
+                                (e.target as HTMLImageElement).src = '/src/assets/images/product_vestido_linho_1796440652245.jpg';
                               }}
                             />
                           </td>
@@ -2476,16 +2614,34 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onClose, onStore
                             {prod.variantCount} tam/cor
                           </td>
                           <td className="py-2.5 px-3">
-                            <button
-                              onClick={() => handleToggleProduct(prod.id)}
-                              className={`px-2 py-0.5 rounded-xs text-[10px] font-bold cursor-pointer transition-colors ${
-                                prod.isActive
-                                  ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
-                                  : 'bg-zinc-200 text-zinc-600 hover:bg-zinc-300'
-                              }`}
-                            >
-                              {prod.isActive ? 'PUBLICADO' : 'OCULTO'}
-                            </button>
+                            <div className="flex flex-col items-start gap-1">
+                              <button
+                                onClick={() => handleToggleProduct(prod.id)}
+                                className={`px-2 py-0.5 rounded-xs text-[10px] font-bold cursor-pointer transition-colors ${
+                                  prod.isActive
+                                    ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
+                                    : 'bg-zinc-200 text-zinc-600 hover:bg-zinc-300'
+                                }`}
+                              >
+                                {prod.isActive ? 'PUBLICADO' : 'OCULTO'}
+                              </button>
+                              <span
+                                className={`text-[10px] font-medium ${
+                                  prod.embeddingStatus === 'READY'
+                                    ? 'text-[#652D3C]'
+                                    : prod.embeddingStatus === 'ERROR'
+                                      ? 'text-red-600'
+                                      : 'text-zinc-400'
+                                }`}
+                                title={prod.embeddingError || undefined}
+                              >
+                                {prod.embeddingStatus === 'READY'
+                                  ? 'IA Indexada'
+                                  : prod.embeddingStatus === 'ERROR'
+                                    ? 'Erro IA'
+                                    : 'IA Pendente'}
+                              </span>
+                            </div>
                           </td>
                           <td className="py-2.5 px-3 text-right">
                             <div className="flex items-center justify-end gap-1">
@@ -2543,6 +2699,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onClose, onStore
               </div>
             </div>
           </div>
+        )}
+
+        {!subView && activeTab === 'embeddings' && (
+          <EmbeddingAdminPanel
+            stats={embeddingStats}
+            canEditCatalog={canEditCatalog}
+            authFetch={authFetch}
+            onRefreshData={loadAllData}
+            onStoreUpdated={onStoreUpdated}
+            showNotification={showNotification}
+            reindexing={reindexingEmbeddings}
+            onReindex={handleReindexEmbeddings}
+          />
+        )}
+
+        {!subView && activeTab === 'usage' && (
+          <UsageEstimatorPanel
+            canRunLiveProbe={canEditCatalog}
+            authFetch={authFetch}
+            showNotification={showNotification}
+          />
         )}
 
         {!subView && activeTab === 'categories' && (

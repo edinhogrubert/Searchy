@@ -1,6 +1,6 @@
 import React, { useState, useEffect, Suspense, lazy } from 'react';
-import { ArrowRight, Tv } from 'lucide-react';
-import { MobileAppHeader } from './ui/components/MobileAppHeader.tsx';
+import { ArrowRight, Tv, Camera, Sparkles, X } from 'lucide-react';
+import { MobileAppHeader, VisualSearchRequestPayload } from './ui/components/MobileAppHeader.tsx';
 import { MobileBottomNav, MobileTab } from './ui/components/MobileBottomNav.tsx';
 import { CategoryStories } from './ui/components/CategoryStories.tsx';
 import { FlashSaleSection } from './ui/components/FlashSaleSection.tsx';
@@ -38,6 +38,15 @@ export default function App() {
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const [searchMode, setSearchMode] = useState<
+    'catalog' | 'semantic' | 'keyword_fallback' | 'visual' | 'fallback'
+  >('catalog');
+  const [searchFallbackReason, setSearchFallbackReason] = useState<string | null>(null);
+  const [visualSearchPreview, setVisualSearchPreview] = useState<{
+    previewUrl: string;
+    refinementText: string;
+  } | null>(null);
+  const [visualSearchLoading, setVisualSearchLoading] = useState(false);
 
   // Controle de Navegação Principal (5 Abas Mobile: Loja, Categorias, Tendências, Sacola, Perfil)
   const [activeTab, setActiveTab] = useState<MobileTab>('store');
@@ -121,7 +130,7 @@ export default function App() {
     setIsCheckoutOpen(true);
   };
 
-  // Carregar produtos da API
+  // Carregar produtos da API (Catálogo padrão ou Busca Semântica)
   const fetchProducts = () => {
     setLoading(true);
     setFetchError(null);
@@ -130,20 +139,21 @@ export default function App() {
     if (selectedCategory && selectedCategory !== 'envio-nacional') {
       params.append('category', selectedCategory);
     }
-    if (searchQuery) params.append('q', searchQuery);
 
     if (params.toString()) {
       url += `?${params.toString()}`;
     }
 
     fetch(url)
-      .then(res => {
+      .then((res) => {
         if (!res.ok) throw new Error('Falha ao carregar coleção');
         return res.json();
       })
-      .then(data => {
+      .then((data) => {
         if (data.success) {
           setProducts(data.data);
+          setSearchMode('catalog');
+          setSearchFallbackReason(null);
         } else {
           setFetchError('Não foi possível carregar os produtos no momento.');
         }
@@ -152,6 +162,83 @@ export default function App() {
         setFetchError('Erro de conexão ao carregar o catálogo.');
       })
       .finally(() => setLoading(false));
+  };
+
+  const runSemanticSearch = (queryText: string) => {
+    setLoading(true);
+    setFetchError(null);
+    fetch('/api/v1/search/semantic', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        query: queryText,
+        category: selectedCategory && selectedCategory !== 'envio-nacional' ? selectedCategory : null,
+      }),
+    })
+      .then((res) => {
+        if (!res.ok) throw new Error('Falha na busca semântica');
+        return res.json();
+      })
+      .then((data) => {
+        if (data.success && data.data) {
+          setProducts(data.data.items || []);
+          setSearchMode(data.data.mode || 'semantic');
+          setSearchFallbackReason(data.data.fallbackReason || null);
+        } else {
+          fetchProducts();
+        }
+      })
+      .catch(() => {
+        setFetchError('Erro de conexão ao realizar a busca.');
+      })
+      .finally(() => setLoading(false));
+  };
+
+  const handleVisualSearch = async (payload: VisualSearchRequestPayload) => {
+    setActiveTab('store');
+    setSelectedProductSlug(null);
+    setSearchQuery('');
+    setVisualSearchPreview({
+      previewUrl: payload.previewUrl,
+      refinementText: payload.refinementText,
+    });
+    setVisualSearchLoading(true);
+    setLoading(true);
+    setFetchError(null);
+
+    try {
+      const res = await fetch('/api/v1/search/visual', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          imageBase64: payload.imageBase64,
+          mimeType: payload.mimeType,
+          refinementText: payload.refinementText,
+          category: selectedCategory && selectedCategory !== 'envio-nacional' ? selectedCategory : null,
+        }),
+      });
+      const data = await res.json();
+      if (data.success && data.data) {
+        setProducts(data.data.items || []);
+        setSearchMode(data.data.mode || 'visual');
+        setSearchFallbackReason(data.data.fallbackReason || null);
+      } else {
+        setFetchError(data.error?.message || 'Não foi possível analisar a imagem enviada.');
+      }
+    } catch {
+      setFetchError('Erro de conexão ao analisar a foto enviada.');
+    } finally {
+      setVisualSearchLoading(false);
+      setLoading(false);
+      setTimeout(() => scrollToCatalog(), 80);
+    }
+  };
+
+  const clearAllSearch = () => {
+    setSearchQuery('');
+    setVisualSearchPreview(null);
+    setSearchMode('catalog');
+    setSearchFallbackReason(null);
   };
 
   const fetchStoreSettings = () => {
@@ -194,7 +281,18 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    fetchProducts();
+    const trimmed = searchQuery.trim();
+    if (trimmed.length > 0) {
+      setVisualSearchPreview(null);
+      const timer = setTimeout(() => {
+        runSemanticSearch(trimmed);
+      }, 340);
+      return () => clearTimeout(timer);
+    }
+
+    if (!visualSearchPreview) {
+      fetchProducts();
+    }
   }, [selectedCategory, searchQuery]);
 
   const handleAddToCart = (item: CartItem) => {
@@ -277,7 +375,7 @@ export default function App() {
           title: 'Searchy • Nova Coleção',
           subtitle: 'Design autoral by Edson Grubert em Linho, Alfaiataria & Seda',
           tag: 'BY EDSON GRUBERT',
-          img: 'https://images.unsplash.com/photo-1490481651871-ab68de25d43d?auto=format&fit=crop&w=1400&q=85',
+          img: '/src/assets/images/searchy_hero_collection_1796440651830.jpg',
           linkCategory: 'vestidos-macacoes',
           isActive: true,
         },
@@ -286,7 +384,7 @@ export default function App() {
           title: 'Alta Alfaiataria Brasileira',
           subtitle: 'Modelagem sofisticada e tecidos nobres com caimento impecável',
           tag: 'COLEÇÃO AUTORAL',
-          img: 'https://images.unsplash.com/photo-1515886657613-9f3515b0c78f?auto=format&fit=crop&w=1400&q=85',
+          img: '/src/assets/images/product_alfaiataria_blazer_1796440652241.jpg',
           linkCategory: 'calcas-alfaiataria',
           isActive: true,
         },
@@ -410,7 +508,10 @@ export default function App() {
         <>
           <MobileAppHeader
             searchQuery={searchQuery}
-            onSearchChange={setSearchQuery}
+            onSearchChange={(q) => {
+              setSearchQuery(q);
+              if (visualSearchPreview) setVisualSearchPreview(null);
+            }}
             selectedCategory={selectedCategory}
             onSelectCategory={(slug) => {
               setSelectedCategory(slug);
@@ -424,6 +525,13 @@ export default function App() {
             categories={categories}
             onOpenCart={() => setIsCartOpen(true)}
             cartCount={cartTotalItems}
+            onVisualSearch={handleVisualSearch}
+            onClearVisualSearch={() => {
+              clearAllSearch();
+              fetchProducts();
+            }}
+            visualSearchActive={Boolean(visualSearchPreview)}
+            visualSearchLoading={visualSearchLoading}
           />
 
           <main className="flex-1 pb-16 md:pb-0">
@@ -559,6 +667,7 @@ export default function App() {
                             style={blockStyle}
                           >
                             <FlashSaleSection
+                              products={products}
                               onSelectProduct={(slug) => handleOpenProduct(slug)}
                             />
                           </div>
@@ -691,14 +800,15 @@ export default function App() {
                               <span>
                                 {products.length} {products.length === 1 ? 'peça' : 'peças'}
                               </span>
-                              {(selectedCategory || searchQuery) && (
+                              {(selectedCategory || searchQuery || visualSearchPreview) && (
                                 <>
                                   <span aria-hidden="true">·</span>
                                   <button
                                     type="button"
                                     onClick={() => {
                                       setSelectedCategory(null);
-                                      setSearchQuery('');
+                                      clearAllSearch();
+                                      fetchProducts();
                                     }}
                                     className="font-medium underline underline-offset-2 cursor-pointer"
                                   >
@@ -708,6 +818,70 @@ export default function App() {
                               )}
                             </div>
                           </div>
+
+                          {(visualSearchPreview || searchQuery.trim().length > 0) && (
+                            <div className="mb-5 p-3.5 bg-[#FFFDF9] border border-[var(--searchy-border-strong)] rounded-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                              <div className="flex items-center gap-3 min-w-0">
+                                {visualSearchPreview ? (
+                                  <img
+                                    src={visualSearchPreview.previewUrl}
+                                    alt="Referência da busca visual"
+                                    className="w-11 h-14 object-cover rounded-xs border border-[var(--searchy-border)] shrink-0"
+                                  />
+                                ) : (
+                                  <div className="w-9 h-9 rounded-xs bg-[#EDE6DB] flex items-center justify-center shrink-0 text-[#652D3C]">
+                                    <Sparkles className="w-4 h-4" />
+                                  </div>
+                                )}
+                                <div className="min-w-0">
+                                  <p className="text-xs font-semibold text-[#171717] flex items-center gap-1.5 flex-wrap">
+                                    {visualSearchPreview ? (
+                                      <>
+                                        <Camera className="w-3.5 h-3.5 text-[#652D3C]" />
+                                        <span>
+                                          {searchMode === 'visual'
+                                            ? 'Peças semelhantes à foto enviada'
+                                            : 'Sugestões do acervo para sua referência'}
+                                        </span>
+                                      </>
+                                    ) : (
+                                      <span>
+                                        {searchMode === 'semantic'
+                                          ? `Curadoria inteligente para "${searchQuery.trim()}"`
+                                          : `Resultados no catálogo para "${searchQuery.trim()}"`}
+                                      </span>
+                                    )}
+                                  </p>
+                                  <p className="text-[11px] text-[#5C574F] truncate">
+                                    {searchFallbackReason === 'QUOTA_EXCEEDED'
+                                      ? 'Limite diário gratuito da IA atingido — exibindo busca tradicional com o acervo.'
+                                      : searchFallbackReason === 'EMBEDDING_DISABLED' ||
+                                          searchFallbackReason === 'SEMANTIC_DISABLED' ||
+                                          searchFallbackReason === 'VISUAL_DISABLED'
+                                        ? 'Busca por IA desativada pelo administrador — exibindo busca tradicional do catálogo.'
+                                        : searchFallbackReason === 'INDEX_EMPTY' ||
+                                            searchFallbackReason === 'NO_API_KEY'
+                                          ? 'Exibindo busca tradicional do catálogo (indexação vetorial pendente no Gestão).'
+                                          : visualSearchPreview?.refinementText
+                                            ? `Refinamento: "${visualSearchPreview.refinementText}"`
+                                            : 'Ordenação por afinidade de estilo, tecido e ocasião.'}
+                                  </p>
+                                </div>
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  clearAllSearch();
+                                  fetchProducts();
+                                }}
+                                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-[#171717] bg-[#F8F6F1] hover:bg-[#EDE6DB] border border-[var(--searchy-border)] rounded-xs shrink-0 cursor-pointer"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                                <span>Limpar busca</span>
+                              </button>
+                            </div>
+                          )}
 
                           <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-4 mb-4">
                             {filterTabs.map((tab) => {
@@ -769,7 +943,8 @@ export default function App() {
                                 type="button"
                                 onClick={() => {
                                   setSelectedCategory(null);
-                                  setSearchQuery('');
+                                  clearAllSearch();
+                                  fetchProducts();
                                 }}
                                 className="px-5 py-2 bg-[#171717] text-[#F8F6F1] text-xs font-medium uppercase tracking-wider rounded-sm cursor-pointer hover:bg-[#652D3C] transition-colors"
                               >

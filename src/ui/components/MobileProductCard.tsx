@@ -10,19 +10,35 @@ interface MobileProductCardProps {
     description: string;
     fabricDetails: string;
     coverImage: string;
+    images?: string[];
     minPriceCents: number;
     maxPriceCents: number;
     minPriceFormatted: string;
+    pixPriceCents?: number;
+    pixPriceFormatted?: string;
+    promoPercent?: number;
     colors: { name: string; hex: string }[];
     sizes: string[];
     variantCount: number;
+    affinityPercent?: number;
   };
   onSelect: (slug: string) => void;
 }
 
 export const MobileProductCard: React.FC<MobileProductCardProps> = ({ product, onSelect }) => {
   const hasPromo = product.minPriceCents < product.maxPriceCents;
+  const promoPercent =
+    product.promoPercent && product.promoPercent > 0
+      ? product.promoPercent
+      : hasPromo && product.maxPriceCents > 0
+      ? Math.round(((product.maxPriceCents - product.minPriceCents) / product.maxPriceCents) * 100)
+      : 0;
   const installmentCents = Math.round(product.minPriceCents / 6);
+  const pixCents = product.pixPriceCents ?? Math.round(product.minPriceCents * 0.95);
+  const secondaryImage =
+    product.images?.find((url) => url && url !== product.coverImage) || null;
+  const photoCount = product.images?.length || 1;
+  const hasAffinity = typeof product.affinityPercent === 'number' && product.affinityPercent > 0;
 
   return (
     <article
@@ -37,9 +53,28 @@ export const MobileProductCard: React.FC<MobileProductCardProps> = ({ product, o
           className="w-full h-full object-cover object-center transition-transform duration-500 ease-out group-hover:scale-[1.03]"
         />
 
-        {hasPromo && (
-          <span className="absolute top-2.5 left-2.5 bg-[#652D3C] text-[#F8F6F1] text-[10px] tracking-widest uppercase font-medium px-2 py-0.5 rounded-xs">
-            Seleção Especial
+        {secondaryImage && (
+          <BoutiqueImage
+            src={secondaryImage}
+            alt={`${product.name} - vista alternativa`}
+            fallbackLabel={product.name}
+            className="hidden sm:block absolute inset-0 w-full h-full object-cover object-center opacity-0 group-hover:opacity-100 transition-opacity duration-500 ease-out"
+          />
+        )}
+
+        {hasAffinity ? (
+          <span className="absolute top-2.5 left-2.5 bg-[#171717]/85 text-[#F8F6F1] text-[10px] tracking-wider uppercase font-medium px-2 py-0.5 rounded-xs tabular-nums">
+            {product.affinityPercent}% afinidade
+          </span>
+        ) : hasPromo && promoPercent > 0 ? (
+          <span className="absolute top-2.5 left-2.5 bg-[#652D3C] text-[#F8F6F1] text-[10px] tracking-widest uppercase font-semibold px-2 py-0.5 rounded-xs tabular-nums">
+            -{promoPercent}% OFF
+          </span>
+        ) : null}
+
+        {photoCount > 1 && (
+          <span className="absolute top-2.5 right-2.5 bg-[#171717]/65 text-[#F8F6F1] text-[10px] tracking-wider uppercase px-1.5 py-0.5 rounded-xs tabular-nums backdrop-blur-xs">
+            {photoCount} fotos
           </span>
         )}
 
@@ -64,7 +99,7 @@ export const MobileProductCard: React.FC<MobileProductCardProps> = ({ product, o
 
         <div className="pt-2 border-t border-[var(--searchy-border)] flex items-end justify-between gap-2">
           <div>
-            <div className="flex items-baseline gap-2">
+            <div className="flex items-baseline gap-1.5 flex-wrap">
               <span className="text-sm sm:text-[15px] font-semibold text-[#171717] tabular-nums">
                 {product.minPriceFormatted}
               </span>
@@ -74,13 +109,16 @@ export const MobileProductCard: React.FC<MobileProductCardProps> = ({ product, o
                 </span>
               )}
             </div>
-            <span className="block text-[11px] text-[#5C574F] tabular-nums mt-0.5">
-              até 6x de {formatBRL(installmentCents)}
+            <span className="block text-[11px] font-medium text-[#652D3C] tabular-nums mt-0.5">
+              {formatBRL(pixCents)} no PIX
+            </span>
+            <span className="block text-[10px] text-[#5C574F] tabular-nums">
+              ou 6x de {formatBRL(installmentCents)} sem juros
             </span>
           </div>
 
           {product.colors.length > 0 && (
-            <div className="flex items-center gap-1 pb-1" aria-label="Cores disponíveis">
+            <div className="flex items-center gap-1 pb-1 shrink-0" aria-label="Cores disponíveis">
               {product.colors.slice(0, 3).map((c, i) => (
                 <span
                   key={i}

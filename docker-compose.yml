@@ -1,0 +1,26 @@
+# Docker Compose para Searchy (Loja D2C + Banco PGlite + Gemini Embedding 2)
+# Funciona tanto para testes locais quanto em VM Oracle Cloud Always Free
+
+services:
+  searchy-app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: searchy-app
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    env_file:
+      - .env
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+    volumes:
+      - ./data:/app/data
+      - ./uploads:/app/uploads
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+        reservations:
+          memory: 128M

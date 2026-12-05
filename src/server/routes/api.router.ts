@@ -26,6 +26,23 @@ import {
   getReadableTextColor,
   StudioLayoutState,
 } from '../../shared/domain/studio.ts';
+import {
+  indexProductEmbedding,
+  reindexAllProducts,
+  getEmbeddingCoverageStats,
+  semanticSearchProducts,
+  visualSearchProducts,
+  getProductRecommendations,
+  getEmbeddingConfig,
+  updateEmbeddingConfig,
+  clearQueryVectorCache,
+  clearAllProductVectors,
+} from '../services/embedding.service.ts';
+import {
+  measureAppFootprint,
+  runConsumptionBenchmark,
+} from '../services/usageEstimator.service.ts';
+import { FREE_TIER_DEFAULT_EMBEDDING_CONFIG } from '../../shared/domain/embeddingConfig.ts';
 
 export const apiRouter = Router();
 
@@ -56,7 +73,12 @@ const asyncHandler =
 function isSafeImageUrl(value: string): boolean {
   const trimmed = value.trim();
   if (!trimmed) return false;
-  if (trimmed.startsWith('/assets/') || trimmed.startsWith('/uploads/')) return true;
+  if (
+    trimmed.startsWith('/assets/') ||
+    trimmed.startsWith('/src/assets/images/') ||
+    trimmed.startsWith('/uploads/')
+  )
+    return true;
   try {
     const parsed = new URL(trimmed);
     return parsed.protocol === 'https:' || parsed.protocol === 'http:';
@@ -589,6 +611,11 @@ apiRouter.get(
           : 0;
       const maxPrice =
         prodVariants.length > 0 ? Math.max(...prodVariants.map((v) => v.priceCents)) : 0;
+      const pixPriceCents = Math.round(minPrice * 0.95);
+      const promoPercent =
+        maxPrice > minPrice && maxPrice > 0
+          ? Math.round(((maxPrice - minPrice) / maxPrice) * 100)
+          : 0;
 
       const colors = Array.from(
         new Set(prodVariants.map((v) => JSON.stringify({ name: v.colorName, hex: v.colorHex })))
@@ -597,14 +624,19 @@ apiRouter.get(
 
       return {
         id: product.id,
+        categoryId: product.categoryId,
         name: product.name,
         slug: product.slug,
         description: product.description,
         fabricDetails: product.fabricDetails,
         coverImage,
+        images: prodImages.map((img) => img.url),
         minPriceCents: minPrice,
         maxPriceCents: maxPrice,
         minPriceFormatted: formatBRL(minPrice),
+        pixPriceCents,
+        pixPriceFormatted: formatBRL(pixPriceCents),
+        promoPercent,
         colors,
         sizes,
         variantCount: prodVariants.length,
@@ -709,6 +741,61 @@ apiRouter.get(
         fitPercentages,
       },
     });
+  })
+);
+
+apiRouter.get(
+  '/products/:slug/recommendations',
+  asyncHandler(async (req, res) => {
+    const slug = String(req.params.slug || '').trim();
+    if (!slug) {
+      return sendError(res, AppError.validation('Slug do produto é obrigatório.'));
+    }
+    const recommendations = await getProductRecommendations(slug);
+    return sendSuccess(res, recommendations);
+  })
+);
+
+const semanticSearchSchema = z.object({
+  query: z.string().max(300).optional().default(''),
+  category: z.string().max(120).nullable().optional(),
+});
+
+apiRouter.post(
+  '/search/semantic',
+  asyncHandler(async (req, res) => {
+    const parsed = semanticSearchSchema.parse(req.body || {});
+    const result = await semanticSearchProducts({
+      query: parsed.query,
+      categorySlug: parsed.category ?? null,
+    });
+    return sendSuccess(res, result);
+  })
+);
+
+const visualSearchSchema = z.object({
+  imageBase64: z.string().min(10, 'Envie uma foto válida.'),
+  mimeType: z.string().min(3, 'Tipo MIME da imagem é obrigatório.'),
+  refinementText: z.string().max(240).optional(),
+  category: z.string().max(120).nullable().optional(),
+});
+
+apiRouter.post(
+  '/search/visual',
+  asyncHandler(async (req, res) => {
+    const parsed = visualSearchSchema.parse(req.body || {});
+    try {
+      const result = await visualSearchProducts({
+        imageBase64: parsed.imageBase64,
+        mimeType: parsed.mimeType,
+        refinementText: parsed.refinementText,
+        categorySlug: parsed.category ?? null,
+      });
+      return sendSuccess(res, result);
+    } catch (err: any) {
+      const msg = String(err?.message || 'Imagem inválida.');
+      return sendError(res, AppError.validation(msg));
+    }
   })
 );
 
@@ -1886,7 +1973,20 @@ apiRouter.get(
       .where(eq(schema.storeSettings.id, 'settings-main'))
       .limit(1);
 
-    return sendSuccess(res, row?.config || null);
+    const embCfg = await getEmbeddingConfig();
+    if (!row?.config) {
+      return sendSuccess(res, null);
+    }
+
+    return sendSuccess(res, {
+      ...row.config,
+      embeddingFeatures: {
+        enabled: embCfg.enabled,
+        semanticSearchEnabled: embCfg.enabled && embCfg.semanticSearchEnabled,
+        visualSearchEnabled: embCfg.enabled && embCfg.visualSearchEnabled,
+        recommendationsEnabled: embCfg.recommendationsEnabled,
+      },
+    });
   })
 );
 
@@ -1939,12 +2039,13 @@ apiRouter.put(
               tag: String(b.tag || 'DESTAQUE'),
               img: sanitizeImageUrl(
                 b.img,
-                'https://images.unsplash.com/photo-1490481651871-ab68de25d43d?auto=format&fit=crop&w=1200&q=85'
+                '/src/assets/images/searchy_hero_collection_1796440651830.jpg'
               ),
               linkCategory: b.linkCategory ? String(b.linkCategory) : '',
               isActive: b.isActive !== undefined ? Boolean(b.isActive) : true,
             }))
           : current.heroBanners,
+        embeddingSettings: current.embeddingSettings,
       };
 
       await tx
@@ -1977,19 +2078,28 @@ apiRouter.get(
   '/admin/products',
   requireRole('OWNER', 'EDITOR', 'OPERATOR'),
   asyncHandler(async (_req, res) => {
-    const [allProducts, allCategories, allVariants, allImages, allInventory] = await Promise.all([
+    const [allProducts, allCategories, allVariants, allImages, allInventory, allEmbeddings] = await Promise.all([
       db.select().from(schema.products).orderBy(desc(schema.products.createdAt)),
       db.select().from(schema.categories),
       db.select().from(schema.productVariants),
       db.select().from(schema.productImages).orderBy(schema.productImages.position),
       db.select().from(schema.inventory),
+      db.select({
+        productId: schema.productEmbeddings.productId,
+        status: schema.productEmbeddings.status,
+        errorMessage: schema.productEmbeddings.errorMessage,
+        updatedAt: schema.productEmbeddings.updatedAt,
+      }).from(schema.productEmbeddings),
     ]);
+
+    const embeddingMap = new Map(allEmbeddings.map((e) => [e.productId, e]));
 
     const enriched = allProducts.map((product) => {
       const category = allCategories.find((c) => c.id === product.categoryId);
       const variants = allVariants.filter((v) => v.productId === product.id);
       const images = allImages.filter((img) => img.productId === product.id);
       const coverImage = images.find((img) => img.isCover)?.url || images[0]?.url || '';
+      const emb = embeddingMap.get(product.id);
 
       const totalStock = variants.reduce((sum, v) => {
         const inv = allInventory.find((i) => i.variantId === v.id);
@@ -2019,10 +2129,228 @@ apiRouter.get(
         totalStock,
         minPriceFormatted: formatBRL(minPrice),
         maxPriceFormatted: formatBRL(maxPrice),
+        embeddingStatus: emb?.status || 'PENDING',
+        embeddingError: emb?.errorMessage || null,
       };
     });
 
     return sendSuccess(res, enriched);
+  })
+);
+
+apiRouter.get(
+  '/admin/embeddings/status',
+  requireRole('OWNER', 'EDITOR', 'OPERATOR'),
+  asyncHandler(async (_req, res) => {
+    const stats = await getEmbeddingCoverageStats();
+    return sendSuccess(res, stats);
+  })
+);
+
+const embeddingConfigPatchSchema = z.object({
+  enabled: z.boolean().optional(),
+  semanticSearchEnabled: z.boolean().optional(),
+  visualSearchEnabled: z.boolean().optional(),
+  recommendationsEnabled: z.boolean().optional(),
+  useSavedVectorsInRecommendations: z.boolean().optional(),
+  autoIndexOnSave: z.boolean().optional(),
+  includeProductImageInIndex: z.boolean().optional(),
+  outputDimensionality: z
+    .coerce
+    .number()
+    .refine((v) => [256, 768, 1536, 3072].includes(v), 'Dimensão deve ser 256, 768, 1536 ou 3072.')
+    .optional(),
+  taskTypeMode: z.enum(['auto', 'semantic_similarity', 'none']).optional(),
+  minSimilarityThreshold: z.coerce.number().min(0.15).max(0.75).optional(),
+  lexicalBoostWeight: z.coerce.number().min(0).max(0.3).optional(),
+  maxSemanticResults: z.coerce.number().int().min(4).max(24).optional(),
+  maxVisualResults: z.coerce.number().int().min(2).max(16).optional(),
+  recommendationsLimit: z.coerce.number().int().min(2).max(6).optional(),
+  reindexDelayMs: z.coerce.number().int().min(150).max(2000).optional(),
+  dailyRequestSoftLimit: z.coerce.number().int().min(20).max(1500).optional(),
+  queryCacheTtlMinutes: z.coerce.number().int().min(5).max(1440).optional(),
+  fallbackBehavior: z.enum(['keyword_and_vectors', 'keyword_only']).optional(),
+  resetToDefaults: z.boolean().optional(),
+});
+
+apiRouter.put(
+  '/admin/embeddings/config',
+  requireRole('OWNER', 'EDITOR'),
+  asyncHandler(async (req, res) => {
+    const parsed = embeddingConfigPatchSchema.parse(req.body || {});
+    const payload = parsed.resetToDefaults ? FREE_TIER_DEFAULT_EMBEDDING_CONFIG : (parsed as any);
+    const { previous, current } = await updateEmbeddingConfig(payload);
+
+    await recordAuditEntry(
+      db,
+      req.authUser!.id,
+      parsed.resetToDefaults ? 'EMBEDDING_CONFIG_RESET' : 'EMBEDDING_CONFIG_UPDATED',
+      'EmbeddingConfig',
+      'settings-main',
+      previous,
+      current,
+      req.ip
+    );
+
+    const stats = await getEmbeddingCoverageStats();
+    return sendSuccess(res, { config: current, stats });
+  })
+);
+
+apiRouter.post(
+  '/admin/embeddings/toggle',
+  requireRole('OWNER', 'EDITOR'),
+  asyncHandler(async (req, res) => {
+    const currentCfg = await getEmbeddingConfig();
+    const targetEnabled =
+      req.body?.enabled !== undefined ? Boolean(req.body.enabled) : !currentCfg.enabled;
+
+    const { previous, current } = await updateEmbeddingConfig({ enabled: targetEnabled });
+
+    await recordAuditEntry(
+      db,
+      req.authUser!.id,
+      targetEnabled ? 'EMBEDDING_ENABLED' : 'EMBEDDING_DISABLED',
+      'EmbeddingConfig',
+      'settings-main',
+      { enabled: previous.enabled },
+      { enabled: current.enabled },
+      req.ip
+    );
+
+    const stats = await getEmbeddingCoverageStats();
+    return sendSuccess(res, { config: current, stats });
+  })
+);
+
+apiRouter.post(
+  '/admin/embeddings/reindex',
+  requireRole('OWNER', 'EDITOR'),
+  asyncHandler(async (req, res) => {
+    const force = Boolean(req.body?.force);
+    const productId = req.body?.productId ? String(req.body.productId).trim() : null;
+
+    if (productId) {
+      const result = await indexProductEmbedding(productId, { force });
+      const stats = await getEmbeddingCoverageStats();
+      return sendSuccess(res, {
+        totalProducts: 1,
+        indexedCount: result.status === 'INDEXED' ? 1 : 0,
+        skippedCount: result.status === 'SKIPPED' ? 1 : 0,
+        failedCount: result.status === 'ERROR' ? 1 : 0,
+        quotaExceeded: Boolean(result.quotaExceeded),
+        disabled: result.status === 'DISABLED',
+        lastError: result.status === 'ERROR' || result.status === 'DISABLED' ? result.message || null : null,
+        stats,
+      });
+    }
+
+    const summary = await reindexAllProducts({ force });
+    const stats = await getEmbeddingCoverageStats();
+    return sendSuccess(res, {
+      ...summary,
+      stats,
+    });
+  })
+);
+
+apiRouter.post(
+  '/admin/embeddings/clear-cache',
+  requireRole('OWNER', 'EDITOR'),
+  asyncHandler(async (req, res) => {
+    const cleared = clearQueryVectorCache();
+    await recordAuditEntry(
+      db,
+      req.authUser!.id,
+      'EMBEDDING_CACHE_CLEARED',
+      'EmbeddingCache',
+      'memory',
+      null,
+      cleared,
+      req.ip
+    );
+    const stats = await getEmbeddingCoverageStats();
+    return sendSuccess(res, { ...cleared, stats });
+  })
+);
+
+apiRouter.delete(
+  '/admin/embeddings/vectors',
+  requireRole('OWNER', 'EDITOR'),
+  asyncHandler(async (req, res) => {
+    const result = await clearAllProductVectors();
+    await recordAuditEntry(
+      db,
+      req.authUser!.id,
+      'EMBEDDING_VECTORS_CLEARED',
+      'ProductEmbeddings',
+      'all',
+      null,
+      result,
+      req.ip
+    );
+    const stats = await getEmbeddingCoverageStats();
+    return sendSuccess(res, { ...result, stats });
+  })
+);
+
+apiRouter.get(
+  '/admin/usage/footprint',
+  requireRole('OWNER', 'EDITOR', 'OPERATOR'),
+  asyncHandler(async (_req, res) => {
+    const snapshot = await measureAppFootprint();
+    return sendSuccess(res, snapshot);
+  })
+);
+
+const usageBenchmarkSchema = z.object({
+  simulatedSearches: z.coerce.number().int().min(10).max(500).optional().default(100),
+  includeLiveApiProbe: z.boolean().optional().default(false),
+});
+
+apiRouter.post(
+  '/admin/usage/benchmark',
+  requireRole('OWNER', 'EDITOR', 'OPERATOR'),
+  asyncHandler(async (req, res) => {
+    const parsed = usageBenchmarkSchema.parse(req.body || {});
+    if (
+      parsed.includeLiveApiProbe &&
+      req.authUser!.role !== 'OWNER' &&
+      req.authUser!.role !== 'EDITOR'
+    ) {
+      return sendError(
+        res,
+        new AppError(
+          'FORBIDDEN',
+          'Apenas OWNER ou EDITOR podem disparar chamada real de teste à API Gemini.',
+          403
+        )
+      );
+    }
+
+    const result = await runConsumptionBenchmark({
+      simulatedSearches: parsed.simulatedSearches,
+      includeLiveApiProbe: parsed.includeLiveApiProbe,
+    });
+
+    if (parsed.includeLiveApiProbe) {
+      await recordAuditEntry(
+        db,
+        req.authUser!.id,
+        'USAGE_LIVE_PROBE_EXECUTED',
+        'UsageBenchmark',
+        'gemini-embedding-2',
+        null,
+        {
+          executed: result.liveProbe.executed,
+          reason: result.liveProbe.reason,
+          latencyMs: result.liveProbe.latencyMs,
+        },
+        req.ip
+      );
+    }
+
+    return sendSuccess(res, result);
   })
 );
 
@@ -2092,7 +2420,7 @@ apiRouter.post(
           id: `img-${crypto.randomUUID().slice(0, 8)}`,
           productId,
           variantId: null,
-          url: 'https://images.unsplash.com/photo-1490481651871-ab68de25d43d?auto=format&fit=crop&w=800&q=85',
+          url: '/src/assets/images/product_vestido_linho_1796440652245.jpg',
           altText: inserted.name,
           position: 1,
           isCover: true,
@@ -2165,6 +2493,17 @@ apiRouter.post(
 
       return inserted;
     });
+
+    void getEmbeddingConfig()
+      .then((cfg) => {
+        if (cfg.enabled && cfg.autoIndexOnSave) {
+          return indexProductEmbedding(newProduct.id, { configOverride: cfg });
+        }
+        return null;
+      })
+      .catch((err) => {
+        console.error('[EMBEDDING AUTO-INDEX CREATE]', newProduct.id, err);
+      });
 
     return sendSuccess(res, newProduct, 201);
   })
@@ -2358,6 +2697,17 @@ apiRouter.put(
       return saved;
     });
 
+    void getEmbeddingConfig()
+      .then((cfg) => {
+        if (cfg.enabled && cfg.autoIndexOnSave) {
+          return indexProductEmbedding(updatedProduct.id, { configOverride: cfg });
+        }
+        return null;
+      })
+      .catch((err) => {
+        console.error('[EMBEDDING AUTO-INDEX UPDATE]', updatedProduct.id, err);
+      });
+
     return sendSuccess(res, updatedProduct);
   })
 );
@@ -2515,6 +2865,17 @@ apiRouter.post(
       return inserted;
     });
 
+    void getEmbeddingConfig()
+      .then((cfg) => {
+        if (cfg.enabled && cfg.autoIndexOnSave) {
+          return indexProductEmbedding(duplicated.id, { configOverride: cfg });
+        }
+        return null;
+      })
+      .catch((err) => {
+        console.error('[EMBEDDING AUTO-INDEX DUPLICATE]', duplicated.id, err);
+      });
+
     return sendSuccess(res, duplicated, 201);
   })
 );
@@ -2632,7 +2993,7 @@ apiRouter.post(
         description: String(description).trim(),
         imageUrl: sanitizeImageUrl(
           imageUrl,
-          'https://images.unsplash.com/photo-1490481651871-ab68de25d43d?auto=format&fit=crop&w=300&q=80'
+          '/src/assets/images/product_vestido_linho_1796440652245.jpg'
         ),
         position: Number(position) || allCats.length + 1,
         isActive: Boolean(isActive),
@@ -3273,7 +3634,7 @@ async function getEnrichedLiveSession() {
         savingsFormatted: formatBRL(Math.max(0, basePrice - livePriceCents)),
         primaryImage:
           images[0]?.url ||
-          'https://images.unsplash.com/photo-1490481651871-ab68de25d43d?auto=format&fit=crop&w=800&q=80',
+          '/src/assets/images/product_vestido_linho_1796440652245.jpg',
         images: images.map((i) => i.url),
         variants: variants.map((v) => {
           const inv = invRows.find((i) => i.variantId === v.id);

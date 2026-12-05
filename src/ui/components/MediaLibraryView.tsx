@@ -380,7 +380,7 @@ export const MediaLibraryView: React.FC<MediaLibraryViewProps> = ({
                   required
                   value={newUrl}
                   onChange={(e) => setNewUrl(e.target.value)}
-                  placeholder="https://images.unsplash.com/..."
+                  placeholder="https://seu-acervo.com.br/editorial.jpg"
                   className="flex-1 p-2 border border-zinc-300 rounded-xs bg-white font-mono text-[11px]"
                 />
                 <button

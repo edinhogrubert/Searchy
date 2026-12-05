@@ -341,6 +341,17 @@ CREATE TABLE IF NOT EXISTS wishlist_items (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS product_embeddings (
+  product_id TEXT PRIMARY KEY REFERENCES products(id) ON DELETE CASCADE,
+  model TEXT NOT NULL DEFAULT 'gemini-embedding-2',
+  dimensions INTEGER NOT NULL DEFAULT 0,
+  vector JSONB NOT NULL DEFAULT '[]'::jsonb,
+  content_hash TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('READY', 'PENDING', 'ERROR')),
+  error_message TEXT,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 CREATE INDEX IF NOT EXISTS idx_products_category_active ON products(category_id, is_active);
 CREATE INDEX IF NOT EXISTS idx_variants_product ON product_variants(product_id);
 CREATE INDEX IF NOT EXISTS idx_orders_user ON orders(user_id, created_at DESC);
@@ -352,6 +363,7 @@ CREATE INDEX IF NOT EXISTS idx_media_folder ON media_assets(folder, created_at D
 CREATE INDEX IF NOT EXISTS idx_inv_movements_created ON inventory_movements(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_editorial_status ON editorial_posts(status, created_at DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_wishlist_user_product ON wishlist_items(user_id, product_id);
+CREATE INDEX IF NOT EXISTS idx_product_embeddings_status ON product_embeddings(status);
 `;
 
 export async function ensureDatabaseReady(): Promise<void> {
