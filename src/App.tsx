@@ -409,6 +409,7 @@ export default function App() {
           { slug: 'blusas-camisas', label: 'Camisas & Tops' },
           { slug: 'casacos-blazers', label: 'Casacos & Blazers' },
           { slug: 'saias-shorts', label: 'Saias & Shorts' },
+          { slug: 'bolsas-acessorios', label: 'Bolsas & Acessórios' },
         ]),
   ];
 

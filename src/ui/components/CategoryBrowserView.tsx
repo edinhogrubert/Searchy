@@ -17,11 +17,12 @@ export const CategoryBrowserView: React.FC<CategoryBrowserViewProps> = ({
   const activeCategories = categories && categories.length > 0
     ? categories.filter(c => c.isActive)
     : [
-        { id: 'cat-1', slug: 'vestidos-macacoes', name: 'Vestidos & Linho' },
+        { id: 'cat-1', slug: 'vestidos-macacoes', name: 'Vestidos & Macacões' },
         { id: 'cat-3', slug: 'calcas-alfaiataria', name: 'Calças & Alfaiataria' },
-        { id: 'cat-2', slug: 'blusas-camisas', name: 'Camisas & Tops' },
+        { id: 'cat-2', slug: 'blusas-camisas', name: 'Blusas & Camisas' },
         { id: 'cat-4', slug: 'casacos-blazers', name: 'Casacos & Blazers' },
         { id: 'cat-5', slug: 'saias-shorts', name: 'Saias & Shorts' },
+        { id: 'cat-6', slug: 'bolsas-acessorios', name: 'Bolsas & Acessórios' },
       ];
 
   const [activeCategorySlug, setActiveCategorySlug] = useState<string>(activeCategories[0]?.slug || 'vestidos-macacoes');
@@ -34,9 +35,10 @@ export const CategoryBrowserView: React.FC<CategoryBrowserViewProps> = ({
     }
     if (activeCategorySlug === 'vestidos-macacoes') return p.slug.includes('vestido') || p.slug.includes('macacao');
     if (activeCategorySlug === 'calcas-alfaiataria') return p.slug.includes('calca');
-    if (activeCategorySlug === 'blusas-camisas') return p.slug.includes('camiseta') || p.slug.includes('camisa') || p.slug.includes('regata');
+    if (activeCategorySlug === 'blusas-camisas') return p.slug.includes('camiseta') || p.slug.includes('camisa') || p.slug.includes('blusa') || p.slug.includes('regata');
     if (activeCategorySlug === 'casacos-blazers') return p.slug.includes('blazer') || p.slug.includes('trench') || p.slug.includes('conjunto');
     if (activeCategorySlug === 'saias-shorts') return p.slug.includes('saia') || p.slug.includes('shorts');
+    if (activeCategorySlug === 'bolsas-acessorios') return p.slug.includes('bolsa') || p.slug.includes('clutch');
     return false;
   });
 

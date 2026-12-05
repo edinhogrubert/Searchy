@@ -980,11 +980,12 @@ export async function visualSearchProducts(params: {
 }
 
 const COMPLEMENTARY_CATEGORY_MAP: Record<string, string[]> = {
-  'cat-1': ['cat-4', 'cat-2'],
-  'cat-2': ['cat-3', 'cat-5', 'cat-4'],
-  'cat-3': ['cat-2', 'cat-4'],
-  'cat-4': ['cat-3', 'cat-1', 'cat-2', 'cat-5'],
-  'cat-5': ['cat-2', 'cat-4'],
+  'cat-1': ['cat-6', 'cat-4', 'cat-2'],
+  'cat-2': ['cat-3', 'cat-5', 'cat-6', 'cat-4'],
+  'cat-3': ['cat-2', 'cat-4', 'cat-6'],
+  'cat-4': ['cat-3', 'cat-1', 'cat-2', 'cat-6', 'cat-5'],
+  'cat-5': ['cat-2', 'cat-6', 'cat-4'],
+  'cat-6': ['cat-1', 'cat-2', 'cat-4', 'cat-3'],
 };
 
 export async function getProductRecommendations(slug: string) {

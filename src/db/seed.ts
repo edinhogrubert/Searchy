@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { count, eq } from 'drizzle-orm';
+import { count, eq, inArray } from 'drizzle-orm';
 import { db, ensureDatabaseReady } from './index.ts';
 import {
   users,
@@ -22,6 +22,7 @@ import {
   liveChatMessages,
   siteLayouts,
   layoutVersions,
+  productEmbeddings,
   StoreSettingsConfig,
 } from './schema.ts';
 import { createDefaultStudioLayout } from '../shared/domain/studio.ts';
@@ -32,44 +33,40 @@ const IMG_BLAZER_ALFAIATARIA = '/src/assets/images/product_alfaiataria_blazer_17
 const IMG_CAMISA_SEDA = '/src/assets/images/product_camisa_seda_1796440652111.jpg';
 const IMG_VESTIDO_BORDO = '/src/assets/images/product_vestido_bordo_1796440654301.jpg';
 const IMG_TRENCH_LOOK = '/src/assets/images/product_trench_lookbook_1796440655312.jpg';
+const IMG_VESTIDO_LONGO_ESMERALDA = '/src/assets/images/vestido_longo_esmeralda_1796501635044.jpg';
+const IMG_VESTIDO_CURTO_COBALTO = '/src/assets/images/vestido_curto_cobalto_1796501631355.jpg';
+const IMG_CALCA_ALFAIATARIA_PRETA = '/src/assets/images/calca_alfaiataria_preta_1796501631994.jpg';
+const IMG_CALCA_JEANS_INDIGO = '/src/assets/images/calca_jeans_indigo_1796501632821.jpg';
+const IMG_BLUSA_CETIM_TERRACOTA = '/src/assets/images/blusa_cetim_terracota_1796501632892.jpg';
+const IMG_BOLSA_TOTE_CARAMELO = '/src/assets/images/bolsa_tote_caramelo_1796501633187.jpg';
 
 const CATEGORY_LOCAL_IMAGES: Record<string, string> = {
-  'cat-1': IMG_VESTIDO_LINHO,
-  'cat-2': IMG_CAMISA_SEDA,
-  'cat-3': IMG_BLAZER_ALFAIATARIA,
-  'cat-4': IMG_TRENCH_LOOK,
+  'cat-1': IMG_VESTIDO_LONGO_ESMERALDA,
+  'cat-2': IMG_BLUSA_CETIM_TERRACOTA,
+  'cat-3': IMG_CALCA_JEANS_INDIGO,
+  'cat-4': IMG_BLAZER_ALFAIATARIA,
   'cat-5': IMG_CAMISA_SEDA,
+  'cat-6': IMG_BOLSA_TOTE_CARAMELO,
 };
 
 const SEED_GALLERY_IMAGES = [
   { id: 'img-prod-1-1', productId: 'prod-1', variantId: null, url: IMG_VESTIDO_LINHO, altText: 'Vestido Midi Linho Puro Areia Natural em modelo', position: 1, isCover: true, isModelPhoto: true },
-  { id: 'img-prod-1-2', productId: 'prod-1', variantId: null, url: IMG_HERO_COLLECTION, altText: 'Editorial Searchy em linho e alfaiataria clara', position: 2, isCover: false, isModelPhoto: true },
-  { id: 'img-prod-1-3', productId: 'prod-1', variantId: null, url: IMG_CAMISA_SEDA, altText: 'Textura de linho puro Searchy em luz natural', position: 3, isCover: false, isModelPhoto: true },
   { id: 'img-prod-2-1', productId: 'prod-2', variantId: null, url: IMG_TRENCH_LOOK, altText: 'Base essencial em algodão nobre sob sobreposição', position: 1, isCover: true, isModelPhoto: true },
-  { id: 'img-prod-2-2', productId: 'prod-2', variantId: null, url: IMG_BLAZER_ALFAIATARIA, altText: 'Composição essencial Searchy com alfaiataria', position: 2, isCover: false, isModelPhoto: true },
-  { id: 'img-prod-3-1', productId: 'prod-3', variantId: null, url: IMG_BLAZER_ALFAIATARIA, altText: 'Calça Alfaiataria Wide Leg Marfim em modelo', position: 1, isCover: true, isModelPhoto: true },
-  { id: 'img-prod-3-2', productId: 'prod-3', variantId: null, url: IMG_TRENCH_LOOK, altText: 'Calça Wide Leg Preto Clássico em composição urbana', position: 2, isCover: false, isModelPhoto: true },
-  { id: 'img-prod-3-3', productId: 'prod-3', variantId: null, url: IMG_HERO_COLLECTION, altText: 'Caimento fluido da pantalona de alfaiataria', position: 3, isCover: false, isModelPhoto: true },
+  { id: 'img-prod-3-1', productId: 'prod-3', variantId: null, url: IMG_CALCA_ALFAIATARIA_PRETA, altText: 'Calça Alfaiataria Wide Leg Pregas Preta em modelo', position: 1, isCover: true, isModelPhoto: true },
   { id: 'img-prod-4-1', productId: 'prod-4', variantId: null, url: IMG_BLAZER_ALFAIATARIA, altText: 'Blazer Estruturado em Linho Misto Bege Camel em modelo', position: 1, isCover: true, isModelPhoto: true },
-  { id: 'img-prod-4-2', productId: 'prod-4', variantId: null, url: IMG_HERO_COLLECTION, altText: 'Blazer Alfaiataria Off-White Puro Searchy', position: 2, isCover: false, isModelPhoto: true },
-  { id: 'img-prod-4-3', productId: 'prod-4', variantId: null, url: IMG_TRENCH_LOOK, altText: 'Detalhe de lapela e alfaiataria estruturada', position: 3, isCover: false, isModelPhoto: true },
   { id: 'img-prod-5-1', productId: 'prod-5', variantId: null, url: IMG_TRENCH_LOOK, altText: 'Trench Coat Clássico Sarjado Cáqui com Cinto', position: 1, isCover: true, isModelPhoto: true },
-  { id: 'img-prod-5-2', productId: 'prod-5', variantId: null, url: IMG_BLAZER_ALFAIATARIA, altText: 'Sobre-camada de alfaiataria em tons areia', position: 2, isCover: false, isModelPhoto: true },
   { id: 'img-prod-6-1', productId: 'prod-6', variantId: null, url: IMG_CAMISA_SEDA, altText: 'Camisa Manga Longa Seda Pura Champagne Searchy', position: 1, isCover: true, isModelPhoto: true },
-  { id: 'img-prod-6-2', productId: 'prod-6', variantId: null, url: IMG_HERO_COLLECTION, altText: 'Seda pura combinada em editorial de estúdio', position: 2, isCover: false, isModelPhoto: true },
-  { id: 'img-prod-7-1', productId: 'prod-7', variantId: null, url: IMG_CAMISA_SEDA, altText: 'Saia Midi Evasê Linho Puro com Botões Tartaruga', position: 1, isCover: true, isModelPhoto: true },
-  { id: 'img-prod-7-2', productId: 'prod-7', variantId: null, url: IMG_VESTIDO_LINHO, altText: 'Movimento do linho natural lavado em estúdio', position: 2, isCover: false, isModelPhoto: true },
+  { id: 'img-prod-7-1', productId: 'prod-7', variantId: null, url: IMG_CAMISA_SEDA, altText: 'Saia Midi Evasê Linho Puro combinada com camisa de seda', position: 1, isCover: true, isModelPhoto: true },
   { id: 'img-prod-8-1', productId: 'prod-8', variantId: null, url: IMG_VESTIDO_BORDO, altText: 'Modelagem escultural Searchy em crepe fluido', position: 1, isCover: true, isModelPhoto: true },
-  { id: 'img-prod-8-2', productId: 'prod-8', variantId: null, url: IMG_TRENCH_LOOK, altText: 'Macacão pantalona preto escultural em composição', position: 2, isCover: false, isModelPhoto: true },
   { id: 'img-prod-9-1', productId: 'prod-9', variantId: null, url: IMG_VESTIDO_LINHO, altText: 'Alfaiataria em linho areia para dias solares', position: 1, isCover: true, isModelPhoto: true },
-  { id: 'img-prod-9-2', productId: 'prod-9', variantId: null, url: IMG_CAMISA_SEDA, altText: 'Combinado areia natural com botões tartaruga', position: 2, isCover: false, isModelPhoto: true },
   { id: 'img-prod-10-1', productId: 'prod-10', variantId: null, url: IMG_TRENCH_LOOK, altText: 'Regata Canelada Tricot Algodão Pima Off-White', position: 1, isCover: true, isModelPhoto: true },
-  { id: 'img-prod-10-2', productId: 'prod-10', variantId: null, url: IMG_BLAZER_ALFAIATARIA, altText: 'Regata Pima usada sob blazer de linho camel', position: 2, isCover: false, isModelPhoto: true },
   { id: 'img-prod-11-1', productId: 'prod-11', variantId: null, url: IMG_VESTIDO_BORDO, altText: 'Vestido Midi Seda Crepe Assimétrico Bordô Searchy', position: 1, isCover: true, isModelPhoto: true },
-  { id: 'img-prod-11-2', productId: 'prod-11', variantId: null, url: IMG_HERO_COLLECTION, altText: 'Editorial Searchy Atelier by Edson Grubert', position: 2, isCover: false, isModelPhoto: true },
   { id: 'img-prod-12-1', productId: 'prod-12', variantId: null, url: IMG_HERO_COLLECTION, altText: 'Conjunto Alfaiataria Marfim Seda & Linho completo', position: 1, isCover: true, isModelPhoto: true },
-  { id: 'img-prod-12-2', productId: 'prod-12', variantId: null, url: IMG_BLAZER_ALFAIATARIA, altText: 'Blazer e calça de alfaiataria na variação Camel', position: 2, isCover: false, isModelPhoto: true },
-  { id: 'img-prod-12-3', productId: 'prod-12', variantId: null, url: IMG_VESTIDO_LINHO, altText: 'Acabamento em linho europeu do atelier Searchy', position: 3, isCover: false, isModelPhoto: true },
+  { id: 'img-prod-13-1', productId: 'prod-13', variantId: null, url: IMG_VESTIDO_LONGO_ESMERALDA, altText: 'Vestido Longo Fluido Seda Verde Esmeralda com alças finas', position: 1, isCover: true, isModelPhoto: true },
+  { id: 'img-prod-14-1', productId: 'prod-14', variantId: null, url: IMG_VESTIDO_CURTO_COBALTO, altText: 'Vestido Curto Estruturado Crepe Azul Cobalto decote quadrado', position: 1, isCover: true, isModelPhoto: true },
+  { id: 'img-prod-15-1', productId: 'prod-15', variantId: null, url: IMG_CALCA_JEANS_INDIGO, altText: 'Calça Jeans Wide Leg Índigo Escuro cintura alta', position: 1, isCover: true, isModelPhoto: true },
+  { id: 'img-prod-16-1', productId: 'prod-16', variantId: null, url: IMG_BLUSA_CETIM_TERRACOTA, altText: 'Blusa Acetinada Gola Laço Terracota manga fluida', position: 1, isCover: true, isModelPhoto: true },
+  { id: 'img-prod-17-1', productId: 'prod-17', variantId: null, url: IMG_BOLSA_TOTE_CARAMELO, altText: 'Bolsa Tote Couro Estruturado Caramelo com ferragens douradas', position: 1, isCover: true, isModelPhoto: false },
 ];
 
 const PRICE_ENRICHMENT_BY_PRODUCT: Record<string, { priceCents: number; promoPriceCents: number | null }> = {
@@ -85,6 +82,11 @@ const PRICE_ENRICHMENT_BY_PRODUCT: Record<string, { priceCents: number; promoPri
   'prod-10': { priceCents: 15900, promoPriceCents: null },
   'prod-11': { priceCents: 64900, promoPriceCents: 56900 },
   'prod-12': { priceCents: 89900, promoPriceCents: 78900 },
+  'prod-13': { priceCents: 74900, promoPriceCents: 65900 },
+  'prod-14': { priceCents: 48900, promoPriceCents: 41900 },
+  'prod-15': { priceCents: 39900, promoPriceCents: 34900 },
+  'prod-16': { priceCents: 36900, promoPriceCents: 31900 },
+  'prod-17': { priceCents: 79900, promoPriceCents: 69900 },
 };
 
 declare global {
@@ -342,35 +344,89 @@ async function ensureBrandAndStudioSynced(): Promise<void> {
       altText: 'Saia midi evasê com botões tartaruga',
       sourceCredits: 'Acervo Catálogo Searchy',
     },
+    {
+      id: 'med-vest-esmeralda',
+      title: 'Vestido Longo Fluido Verde Esmeralda',
+      url: IMG_VESTIDO_LONGO_ESMERALDA,
+      folder: 'Lookbook' as const,
+      tags: ['vestido-longo', 'seda', 'esmeralda'],
+      altText: 'Vestido longo fluido em seda verde esmeralda',
+      sourceCredits: 'Acervo Catálogo Searchy',
+    },
+    {
+      id: 'med-vest-cobalto',
+      title: 'Vestido Curto Estruturado Azul Cobalto',
+      url: IMG_VESTIDO_CURTO_COBALTO,
+      folder: 'Lookbook' as const,
+      tags: ['vestido-curto', 'crepe', 'cobalto'],
+      altText: 'Vestido curto estruturado em crepe azul cobalto',
+      sourceCredits: 'Acervo Catálogo Searchy',
+    },
+    {
+      id: 'med-calca-preta',
+      title: 'Calça Alfaiataria Wide Leg Preta',
+      url: IMG_CALCA_ALFAIATARIA_PRETA,
+      folder: 'Alfaiataria' as const,
+      tags: ['calca', 'preta', 'alfaiataria'],
+      altText: 'Calça de alfaiataria preta com pregas frontais',
+      sourceCredits: 'Acervo Catálogo Searchy',
+    },
+    {
+      id: 'med-calca-jeans',
+      title: 'Calça Jeans Wide Leg Índigo Escuro',
+      url: IMG_CALCA_JEANS_INDIGO,
+      folder: 'Geral' as const,
+      tags: ['calca', 'jeans', 'indigo'],
+      altText: 'Calça jeans wide leg em denim índigo escuro',
+      sourceCredits: 'Acervo Catálogo Searchy',
+    },
+    {
+      id: 'med-blusa-terracota',
+      title: 'Blusa Acetinada Gola Laço Terracota',
+      url: IMG_BLUSA_CETIM_TERRACOTA,
+      folder: 'Tecidos' as const,
+      tags: ['blusa', 'cetim', 'terracota'],
+      altText: 'Blusa em cetim fluido com gola laço terracota',
+      sourceCredits: 'Acervo Catálogo Searchy',
+    },
+    {
+      id: 'med-bolsa-caramelo',
+      title: 'Bolsa Tote Couro Estruturada Caramelo',
+      url: IMG_BOLSA_TOTE_CARAMELO,
+      folder: 'Geral' as const,
+      tags: ['bolsa', 'couro', 'caramelo'],
+      altText: 'Bolsa tote estruturada em couro legítimo caramelo',
+      sourceCredits: 'Acervo Catálogo Searchy',
+    },
   ];
 
   const existingMediaRows = await db.select().from(mediaAssets);
-  if (existingMediaRows.length === 0) {
-    const now = new Date();
-    await db
-      .insert(mediaAssets)
-      .values(
-        seedMediaList.map((m) => ({
-          id: m.id,
-          title: m.title,
-          url: m.url,
-          mimeType: 'image/jpeg',
-          sizeBytes: 245000,
-          sha256Hash: crypto.createHash('sha256').update(m.url).digest('hex'),
-          folder: m.folder,
-          tags: m.tags,
-          altText: m.altText,
-          focalPoint: { x: 50, y: 35 },
-          sourceCredits: m.sourceCredits,
-          createdBy: 'SYSTEM_SEED',
-          createdAt: now,
-        }))
-      )
-      .onConflictDoNothing();
-  } else {
+  const nowMedia = new Date();
+  await db
+    .insert(mediaAssets)
+    .values(
+      seedMediaList.map((m) => ({
+        id: m.id,
+        title: m.title,
+        url: m.url,
+        mimeType: 'image/jpeg',
+        sizeBytes: 245000,
+        sha256Hash: crypto.createHash('sha256').update(m.url).digest('hex'),
+        folder: m.folder,
+        tags: m.tags,
+        altText: m.altText,
+        focalPoint: { x: 50, y: 35 },
+        sourceCredits: m.sourceCredits,
+        createdBy: 'SYSTEM_SEED',
+        createdAt: nowMedia,
+      }))
+    )
+    .onConflictDoNothing();
+
+  if (existingMediaRows.length > 0) {
     const mediaById = new Map(seedMediaList.map((m) => [m.id, m]));
     for (const row of existingMediaRows) {
-      if (String(row.url || '').includes('unsplash.com')) {
+      if (String(row.url || '').includes('unsplash.com') || row.id === 'med-alf-2') {
         const replacement = mediaById.get(row.id);
         if (replacement) {
           await db
@@ -398,7 +454,7 @@ async function ensureBrandAndStudioSynced(): Promise<void> {
       publishedAt: daysAgoSync(5),
       hotspots: [
         { id: 'hs-1', productId: 'prod-4', xPercent: 52, yPercent: 34, label: 'Blazer Linho Misto' },
-        { id: 'hs-2', productId: 'prod-3', xPercent: 48, yPercent: 68, label: 'Calça Wide Leg' },
+        { id: 'hs-2', productId: 'prod-3', xPercent: 48, yPercent: 68, label: 'Calça Alfaiataria Preta' },
       ],
       createdBy: 'SYSTEM_SEED',
       createdAt: daysAgoSync(5),
@@ -417,8 +473,7 @@ async function ensureBrandAndStudioSynced(): Promise<void> {
       publishedAt: daysAgoSync(3),
       hotspots: [
         { id: 'hs-3', productId: 'prod-5', xPercent: 54, yPercent: 38, label: 'Trench Coat Sarjado' },
-        { id: 'hs-4', productId: 'prod-10', xPercent: 48, yPercent: 28, label: 'Regata Pima Canelada' },
-        { id: 'hs-4b', productId: 'prod-3', xPercent: 48, yPercent: 74, label: 'Calça Wide Leg' },
+        { id: 'hs-4b', productId: 'prod-3', xPercent: 48, yPercent: 74, label: 'Calça Alfaiataria Preta' },
       ],
       createdBy: 'SYSTEM_SEED',
       createdAt: daysAgoSync(3),
@@ -461,6 +516,25 @@ async function ensureBrandAndStudioSynced(): Promise<void> {
       createdAt: daysAgoSync(1),
       updatedAt: daysAgoSync(1),
     },
+    {
+      id: 'look-5',
+      title: 'Cores Vibrantes, Seda & Couro Caramelo',
+      slug: 'cores-vibrantes-seda-couro-caramelo',
+      subtitle: 'Do verde esmeralda longo ao azul cobalto estruturado, finalizados com couro legítimo.',
+      collectionTag: 'Cápsula Cor',
+      coverImageUrl: IMG_VESTIDO_LONGO_ESMERALDA,
+      videoUrl: '',
+      status: 'PUBLISHED' as const,
+      scheduledFor: null,
+      publishedAt: daysAgoSync(0),
+      hotspots: [
+        { id: 'hs-8', productId: 'prod-13', xPercent: 50, yPercent: 48, label: 'Vestido Longo Esmeralda' },
+        { id: 'hs-9', productId: 'prod-17', xPercent: 25, yPercent: 72, label: 'Bolsa Tote Caramelo' },
+      ],
+      createdBy: 'SYSTEM_SEED',
+      createdAt: daysAgoSync(0),
+      updatedAt: daysAgoSync(0),
+    },
   ];
 
   const existingLookbookRows = await db.select().from(editorialPosts);
@@ -469,7 +543,7 @@ async function ensureBrandAndStudioSynced(): Promise<void> {
   } else {
     const lookMap = new Map(seedLookbookPosts.map((l) => [l.id, l]));
     for (const row of existingLookbookRows) {
-      if (String(row.coverImageUrl || '').includes('unsplash.com')) {
+      if (String(row.coverImageUrl || '').includes('unsplash.com') || row.id === 'look-2') {
         const replacement = lookMap.get(row.id);
         if (replacement) {
           await db
@@ -482,13 +556,53 @@ async function ensureBrandAndStudioSynced(): Promise<void> {
     await db.insert(editorialPosts).values(seedLookbookPosts).onConflictDoNothing();
   }
 
-  // Enriquecimento idempotente do catálogo: novas peças (prod-11, prod-12), galeria multi-ângulo e preços completos
-  const prod11Exists = await db.select({ id: products.id }).from(products).where(eq(products.id, 'prod-11')).limit(1);
+  // Enriquecimento idempotente do catálogo: novas peças distintas (prod-13..prod-17), categoria Bolsas (cat-6) e fotos exclusivas
+  const [prod11Exists, prod17Exists, imgProd3Row] = await Promise.all([
+    db.select({ id: products.id }).from(products).where(eq(products.id, 'prod-11')).limit(1),
+    db.select({ id: products.id }).from(products).where(eq(products.id, 'prod-17')).limit(1),
+    db.select().from(productImages).where(eq(productImages.id, 'img-prod-3-1')).limit(1),
+  ]);
   const currentImages = await db.select().from(productImages);
   const hasUnsplashProductImages = currentImages.some((img) => String(img.url || '').includes('unsplash.com'));
+  const needsCatalogDiversification =
+    prod11Exists.length === 0 ||
+    prod17Exists.length === 0 ||
+    hasUnsplashProductImages ||
+    (imgProd3Row[0] && imgProd3Row[0].url !== IMG_CALCA_ALFAIATARIA_PRETA);
 
-  if (prod11Exists.length === 0 || hasUnsplashProductImages) {
+  if (needsCatalogDiversification) {
     await db.transaction(async (tx) => {
+      // 0. Garantir categoria Bolsas & Acessórios (cat-6)
+      await tx
+        .insert(categories)
+        .values([
+          {
+            id: 'cat-6',
+            parentId: null,
+            name: 'Bolsas & Acessórios',
+            slug: 'bolsas-acessorios',
+            description: 'Bolsas estruturadas em couro legítimo, totes diárias e clutches autorais.',
+            imageUrl: IMG_BOLSA_TOTE_CARAMELO,
+            position: 6,
+            isActive: true,
+            createdAt: nowSync,
+            sizeChartTemplate: {
+              title: 'Dimensões — Bolsas & Acessórios',
+              instructions: 'Medidas externas aproximadas em centímetros (cm).',
+              columns: ['Modelo', 'Largura (cm)', 'Altura (cm)', 'Profundidade (cm)', 'Alça (cm)'],
+              rows: [
+                { size: 'Único', 'Largura (cm)': '34', 'Altura (cm)': '27', 'Profundidade (cm)': '14', 'Alça (cm)': '24' },
+              ],
+            },
+          },
+        ])
+        .onConflictDoNothing();
+
+      // Atualizar capas das categorias para refletir variedade visual
+      for (const [catId, imgUrl] of Object.entries(CATEGORY_LOCAL_IMAGES)) {
+        await tx.update(categories).set({ imageUrl: imgUrl }).where(eq(categories.id, catId));
+      }
+
       // 1. Inserir novas peças autorais caso ainda não existam
       await tx
         .insert(products)
@@ -519,10 +633,101 @@ async function ensureBrandAndStudioSynced(): Promise<void> {
             createdAt: nowSync,
             updatedAt: nowSync,
           },
+          {
+            id: 'prod-13',
+            categoryId: 'cat-1',
+            name: 'Vestido Longo Fluido Seda Verde Esmeralda',
+            slug: 'vestido-longo-fluido-seda-verde-esmeralda',
+            description:
+              'Vestido longo até os pés com alças finas delicadas, busto drapeado e saia ampla com movimento fluido espetacular em tom verde esmeralda profundo.',
+            fabricDetails: '100% Seda Pura Acetinada Leve com forro em Viscose de Bambu.',
+            careInstructions: 'Lavagem profissional a seco ou à mão em água fria. Secar à sombra.',
+            isActive: true,
+            createdAt: nowSync,
+            updatedAt: nowSync,
+          },
+          {
+            id: 'prod-14',
+            categoryId: 'cat-1',
+            name: 'Vestido Curto Estruturado Crepe Azul Cobalto',
+            slug: 'vestido-curto-estruturado-crepe-azul-cobalto',
+            description:
+              'Vestido mini acima do joelho com corte evasê arquitetônico, decote quadrado geométrico e mangas 3/4 com punho virado em azul cobalto vibrante.',
+            fabricDetails: 'Crepe Estruturado de Alta Gramatura (92% Viscose Nobre, 8% Elastano).',
+            careInstructions: 'Lavagem suave a 30°C. Passar pelo avesso em temperatura baixa.',
+            isActive: true,
+            createdAt: nowSync,
+            updatedAt: nowSync,
+          },
+          {
+            id: 'prod-15',
+            categoryId: 'cat-3',
+            name: 'Calça Jeans Wide Leg Índigo Escuro',
+            slug: 'calca-jeans-wide-leg-indigo-escuro',
+            description:
+              'Jeans de cintura alta com pernas amplas retas, lavagem raw índigo escuro uniforme e pesponto contrastante clássico. Denim macio com caimento alongado.',
+            fabricDetails: '100% Algodão Denim Italiano 12 oz pré-lavado.',
+            careInstructions: 'Lavar do avesso em água fria. Não usar secadora para preservar o índigo.',
+            isActive: true,
+            createdAt: nowSync,
+            updatedAt: nowSync,
+          },
+          {
+            id: 'prod-16',
+            categoryId: 'cat-2',
+            name: 'Blusa Acetinada Gola Laço Terracota',
+            slug: 'blusa-acetinada-gola-laco-terracota',
+            description:
+              'Blusa feminina elegante com gola laço drapeada, mangas bispo com punhos abotoados e brilho acetinado sofisticado em tom terracota queimado.',
+            fabricDetails: '100% Seda Georgette Acetinada de Toque Líquido.',
+            careInstructions: 'Lavar à mão com sabão neutro para seda. Passar com vapor leve.',
+            isActive: true,
+            createdAt: nowSync,
+            updatedAt: nowSync,
+          },
+          {
+            id: 'prod-17',
+            categoryId: 'cat-6',
+            name: 'Bolsa Tote Couro Estruturado Caramelo',
+            slug: 'bolsa-tote-couro-estruturado-caramelo',
+            description:
+              'Bolsa tote espaçosa em couro bovino texturizado caramelo cognac, alças duplas reforçadas, ferragens douradas escovadas e divisória interna para notebook 14".',
+            fabricDetails: '100% Couro Legítimo Pebble Caramelo. Forro interno em sarja bege.',
+            careInstructions: 'Limpar com pano seco macio. Hidratar o couro semestralmente.',
+            isActive: true,
+            createdAt: nowSync,
+            updatedAt: nowSync,
+          },
         ])
         .onConflictDoNothing();
 
-      // Variantes e estoque para prod-11 e prod-12
+      // Atualizar título/descrição de prod-3 para acompanhar a nova foto exclusiva de calça preta
+      await tx
+        .update(products)
+        .set({
+          name: 'Calça Alfaiataria Wide Leg Pregas Preta',
+          description:
+            'Corte sofisticado de alfaiataria em preto profundo com pregas frontais bem marcadas, vinco vertical alongador, cós anatômico e bolsos faca. Tecido encorpado que não amassa com facilidade.',
+          updatedAt: nowSync,
+        })
+        .where(eq(products.id, 'prod-3'));
+
+      // Desativar clones visuais antigos (mantendo registros para integridade de pedidos/avaliações)
+      await tx
+        .update(products)
+        .set({ isActive: false, updatedAt: nowSync })
+        .where(inArray(products.id, ['prod-2', 'prod-8', 'prod-9', 'prod-10']));
+
+      // Remover vetores antigos de clones desativados e marcar prod-3 para reindexação
+      await tx
+        .delete(productEmbeddings)
+        .where(inArray(productEmbeddings.productId, ['prod-2', 'prod-8', 'prod-9', 'prod-10']));
+      await tx
+        .update(productEmbeddings)
+        .set({ status: 'PENDING', updatedAt: nowSync })
+        .where(eq(productEmbeddings.productId, 'prod-3'));
+
+      // Variantes e estoque para prod-11..prod-17
       const extraSpecs = [
         {
           productId: 'prod-11',
@@ -546,6 +751,61 @@ async function ensureBrandAndStudioSynced(): Promise<void> {
           priceCents: 89900,
           promoPriceCents: 78900,
         },
+        {
+          productId: 'prod-13',
+          slug: 'vestido-longo-fluido-seda-verde-esmeralda',
+          colors: [
+            { name: 'Verde Esmeralda', hex: '#0F6B4E' },
+            { name: 'Verde Floresta', hex: '#184A3B' },
+          ],
+          sizes: ['36', '38', '40', '42'],
+          priceCents: 74900,
+          promoPriceCents: 65900,
+        },
+        {
+          productId: 'prod-14',
+          slug: 'vestido-curto-estruturado-crepe-azul-cobalto',
+          colors: [
+            { name: 'Azul Cobalto', hex: '#1254C9' },
+            { name: 'Preto Noir', hex: '#171717' },
+          ],
+          sizes: ['36', '38', '40', '42'],
+          priceCents: 48900,
+          promoPriceCents: 41900,
+        },
+        {
+          productId: 'prod-15',
+          slug: 'calca-jeans-wide-leg-indigo-escuro',
+          colors: [
+            { name: 'Índigo Escuro', hex: '#1B2D4E' },
+            { name: 'Azul Médio Vintage', hex: '#3D5F8A' },
+          ],
+          sizes: ['36', '38', '40', '42', '44'],
+          priceCents: 39900,
+          promoPriceCents: 34900,
+        },
+        {
+          productId: 'prod-16',
+          slug: 'blusa-acetinada-gola-laco-terracota',
+          colors: [
+            { name: 'Terracota Queimado', hex: '#B44A26' },
+            { name: 'Champagne Claro', hex: '#EFE0CE' },
+          ],
+          sizes: ['PP', 'P', 'M', 'G'],
+          priceCents: 36900,
+          promoPriceCents: 31900,
+        },
+        {
+          productId: 'prod-17',
+          slug: 'bolsa-tote-couro-estruturado-caramelo',
+          colors: [
+            { name: 'Caramelo Cognac', hex: '#9D5B30' },
+            { name: 'Preto Clássico', hex: '#1A1A1A' },
+          ],
+          sizes: ['Único'],
+          priceCents: 79900,
+          promoPriceCents: 69900,
+        },
       ];
 
       let extraIdx = 500;
@@ -556,7 +816,7 @@ async function ensureBrandAndStudioSynced(): Promise<void> {
           for (const size of spec.sizes) {
             const idx = extraIdx++;
             const variantId = `var-${spec.productId}-${idx}`;
-            const sku = `${spec.slug.slice(0, 3).toUpperCase()}-${color.name.slice(0, 3).toUpperCase()}-${size}-${idx}`;
+            const sku = `${spec.slug.slice(0, 3).toUpperCase()}-${color.name.slice(0, 3).toUpperCase()}-${size === 'Único' ? 'UN' : size}-${idx}`;
             newVariants.push({
               id: variantId,
               productId: spec.productId,
@@ -567,10 +827,10 @@ async function ensureBrandAndStudioSynced(): Promise<void> {
               priceCents: spec.priceCents,
               promoPriceCents: spec.promoPriceCents,
               barcode: `78900011${idx}9`,
-              weightGrams: 420,
-              heightCm: 5,
-              widthCm: 28,
-              depthCm: 34,
+              weightGrams: spec.productId === 'prod-17' ? 680 : 420,
+              heightCm: spec.productId === 'prod-17' ? 27 : 5,
+              widthCm: spec.productId === 'prod-17' ? 34 : 28,
+              depthCm: spec.productId === 'prod-17' ? 14 : 34,
               isActive: true,
               createdAt: nowSync,
             });
@@ -587,22 +847,20 @@ async function ensureBrandAndStudioSynced(): Promise<void> {
       await tx.insert(productVariants).values(newVariants).onConflictDoNothing();
       await tx.insert(inventory).values(newInventory).onConflictDoNothing();
 
-      // 2. Atualizar URLs Unsplash existentes em product_images para ativos locais + inserir novas fotos
+      // 2. Atualizar URLs de imagens existentes (incluindo troca da capa de prod-3 para calça preta) e remover clones de galeria
       const seedImgById = new Map(SEED_GALLERY_IMAGES.map((img) => [img.id, img]));
       for (const imgRow of currentImages) {
-        if (String(imgRow.url || '').includes('unsplash.com')) {
-          const matched = seedImgById.get(imgRow.id);
-          const fallbackUrl =
-            matched?.url ||
-            SEED_GALLERY_IMAGES.find((s) => s.productId === imgRow.productId)?.url ||
-            IMG_VESTIDO_LINHO;
+        const matched = seedImgById.get(imgRow.id);
+        if (matched && imgRow.url !== matched.url) {
           await tx
             .update(productImages)
             .set({
-              url: fallbackUrl,
-              altText: matched?.altText || imgRow.altText,
+              url: matched.url,
+              altText: matched.altText,
             })
             .where(eq(productImages.id, imgRow.id));
+        } else if (!matched && imgRow.id.startsWith('img-prod-')) {
+          await tx.delete(productImages).where(eq(productImages.id, imgRow.id));
         }
       }
       await tx.insert(productImages).values(SEED_GALLERY_IMAGES).onConflictDoNothing();
@@ -653,6 +911,48 @@ async function ensureBrandAndStudioSynced(): Promise<void> {
             purchasedSize: '38 (Marfim Luminoso)',
             isVerifiedPurchase: true,
             createdAt: daysAgoSync(1),
+          },
+          {
+            id: 'rev-9',
+            productId: 'prod-13',
+            userId: 'u-customer-1',
+            userName: 'Sofia A.',
+            orderItemId: 'item-seed-1',
+            rating: 5,
+            fitFeedback: 'TRUE_TO_SIZE',
+            title: 'Verde esmeralda deslumbrante e fluido',
+            comment: 'O tecido tem movimento incrível ao caminhar. Usei em um casamento ao ar livre e foi perfeito.',
+            purchasedSize: '38 (Verde Esmeralda)',
+            isVerifiedPurchase: true,
+            createdAt: daysAgoSync(1),
+          },
+          {
+            id: 'rev-10',
+            productId: 'prod-15',
+            userId: 'u-customer-1',
+            userName: 'Larissa P.',
+            orderItemId: 'item-seed-3',
+            rating: 5,
+            fitFeedback: 'TRUE_TO_SIZE',
+            title: 'Jeans encorpado com cintura alta exata',
+            comment: 'O corte wide leg alonga muito as pernas e o índigo escuro deixa o look elegante.',
+            purchasedSize: '38 (Índigo Escuro)',
+            isVerifiedPurchase: true,
+            createdAt: daysAgoSync(1),
+          },
+          {
+            id: 'rev-11',
+            productId: 'prod-17',
+            userId: 'u-customer-1',
+            userName: 'Renata M.',
+            orderItemId: 'item-seed-1',
+            rating: 5,
+            fitFeedback: 'TRUE_TO_SIZE',
+            title: 'Couro estruturado que fica em pé sozinho',
+            comment: 'Cabe meu notebook e agenda com folga. A cor caramelo combina com tudo.',
+            purchasedSize: 'Único (Caramelo Cognac)',
+            isVerifiedPurchase: true,
+            createdAt: daysAgoSync(0),
           },
         ])
         .onConflictDoNothing();
@@ -851,7 +1151,7 @@ async function runSeed(): Promise<void> {
           name: 'Vestidos & Macacões',
           slug: 'vestidos-macacoes',
           description: 'Peças únicas fluidas e de alfaiataria em linho e seda.',
-          imageUrl: IMG_VESTIDO_LINHO,
+          imageUrl: IMG_VESTIDO_LONGO_ESMERALDA,
           position: 1,
           isActive: true,
           createdAt: now,
@@ -874,8 +1174,8 @@ async function runSeed(): Promise<void> {
           parentId: null,
           name: 'Blusas, Camisas & Tops',
           slug: 'blusas-camisas',
-          description: 'Algodão egípcio puro, viscose encorpada e camisas de botão.',
-          imageUrl: IMG_CAMISA_SEDA,
+          description: 'Seda fluida, cetim com laço, algodão egípcio e camisas de botão.',
+          imageUrl: IMG_BLUSA_CETIM_TERRACOTA,
           position: 2,
           isActive: true,
           createdAt: now,
@@ -897,8 +1197,8 @@ async function runSeed(): Promise<void> {
           parentId: null,
           name: 'Calças & Alfaiataria',
           slug: 'calcas-alfaiataria',
-          description: 'Wide leg estruturada, pantalonas e cortes retos com caimento impecável.',
-          imageUrl: IMG_BLAZER_ALFAIATARIA,
+          description: 'Wide leg estruturada, jeans índigo escuro e cortes retos com caimento impecável.',
+          imageUrl: IMG_CALCA_JEANS_INDIGO,
           position: 3,
           isActive: true,
           createdAt: now,
@@ -921,7 +1221,7 @@ async function runSeed(): Promise<void> {
           name: 'Casacos & Blazers',
           slug: 'casacos-blazers',
           description: 'Blazers de corte impecável, trench coats e alfaiataria invernal.',
-          imageUrl: IMG_TRENCH_LOOK,
+          imageUrl: IMG_BLAZER_ALFAIATARIA,
           position: 4,
           isActive: true,
           createdAt: now,
@@ -959,6 +1259,25 @@ async function runSeed(): Promise<void> {
             ],
           },
         },
+        {
+          id: 'cat-6',
+          parentId: null,
+          name: 'Bolsas & Acessórios',
+          slug: 'bolsas-acessorios',
+          description: 'Bolsas estruturadas em couro legítimo, totes diárias e clutches autorais.',
+          imageUrl: IMG_BOLSA_TOTE_CARAMELO,
+          position: 6,
+          isActive: true,
+          createdAt: now,
+          sizeChartTemplate: {
+            title: 'Dimensões — Bolsas & Acessórios',
+            instructions: 'Medidas externas aproximadas em centímetros (cm).',
+            columns: ['Modelo', 'Largura (cm)', 'Altura (cm)', 'Profundidade (cm)', 'Alça (cm)'],
+            rows: [
+              { size: 'Único', 'Largura (cm)': '34', 'Altura (cm)': '27', 'Profundidade (cm)': '14', 'Alça (cm)': '24' },
+            ],
+          },
+        },
       ])
       .onConflictDoNothing();
 
@@ -986,17 +1305,17 @@ async function runSeed(): Promise<void> {
           'A peça essencial definitiva. Malha encorpada de 240g/m² em algodão egípcio de fibra longa. Gola canelada de 2.5cm que não laceia após as lavagens.',
         fabricDetails: '100% Algodão Egípcio Penteado Gramatura 240g.',
         careInstructions: 'Lavar em água fria. Não usar alvejante. Não secar em secadora.',
-        isActive: true,
+        isActive: false,
         createdAt: now,
         updatedAt: now,
       },
       {
         id: 'prod-3',
         categoryId: 'cat-3',
-        name: 'Calça Alfaiataria Wide Leg Pregas Duplas',
+        name: 'Calça Alfaiataria Wide Leg Pregas Preta',
         slug: 'calca-alfaiataria-wide-leg-pregas',
         description:
-          'Corte sofisticado de alfaiataria com pregas frontais bem marcadas, cós anatômico e bolsos faca. Tecido encorpado que não amassa com facilidade.',
+          'Corte sofisticado de alfaiataria em preto profundo com pregas frontais bem marcadas, vinco vertical alongador, cós anatômico e bolsos faca. Tecido encorpado que não amassa com facilidade.',
         fabricDetails: 'Crepe de Alfaiataria Premium (95% Poliéster de Alta Densidade, 5% Elastano).',
         careInstructions:
           'Lavagem suave a 30°C. Passar a ferro em temperatura média com tecido de proteção.',
@@ -1065,7 +1384,7 @@ async function runSeed(): Promise<void> {
           'Peça de impacto com costas abertas geométricas, faixa para amarração na cintura e pernas amplas pantalona com caimento escultural.',
         fabricDetails: '70% Modal Tencel, 30% Linho Europeu.',
         careInstructions: 'Ciclo delicado. Não usar secadora. Passar pelo avesso.',
-        isActive: true,
+        isActive: false,
         createdAt: now,
         updatedAt: now,
       },
@@ -1078,7 +1397,7 @@ async function runSeed(): Promise<void> {
           'Comprimento bermudinha elegante com pregas duplas, bolsos faca e passantes largos acompanhados de cinto de amarrar.',
         fabricDetails: '55% Linho, 45% Algodão Orgânico.',
         careInstructions: 'Lavar à máquina em modo suave até 30°C.',
-        isActive: true,
+        isActive: false,
         createdAt: now,
         updatedAt: now,
       },
@@ -1091,7 +1410,7 @@ async function runSeed(): Promise<void> {
           'Gola redonda anatômica com cavas que cobrem a alça do sutiã. Tecido encorpado canelado que modela sem marcar.',
         fabricDetails: '90% Algodão Pima Peruano, 10% Elastano Nobre.',
         careInstructions: 'Lavar à mão ou em saquinho protetor. Secar na horizontal.',
-        isActive: true,
+        isActive: false,
         createdAt: now,
         updatedAt: now,
       },
@@ -1117,6 +1436,71 @@ async function runSeed(): Promise<void> {
           'Produção completa composta por blazer de abotoamento duplo e calça reta em mescla nobre de linho europeu com seda pura. Assinatura atemporal do atelier by Edson Grubert.',
         fabricDetails: '65% Linho Europeu, 35% Seda Pura. Forro acetinado respirável.',
         careInstructions: 'Lavagem a seco especializada. Passar com vaporizador vertical.',
+        isActive: true,
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: 'prod-13',
+        categoryId: 'cat-1',
+        name: 'Vestido Longo Fluido Seda Verde Esmeralda',
+        slug: 'vestido-longo-fluido-seda-verde-esmeralda',
+        description:
+          'Vestido longo até os pés com alças finas delicadas, busto drapeado e saia ampla com movimento fluido espetacular em tom verde esmeralda profundo.',
+        fabricDetails: '100% Seda Pura Acetinada Leve com forro em Viscose de Bambu.',
+        careInstructions: 'Lavagem profissional a seco ou à mão em água fria. Secar à sombra.',
+        isActive: true,
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: 'prod-14',
+        categoryId: 'cat-1',
+        name: 'Vestido Curto Estruturado Crepe Azul Cobalto',
+        slug: 'vestido-curto-estruturado-crepe-azul-cobalto',
+        description:
+          'Vestido mini acima do joelho com corte evasê arquitetônico, decote quadrado geométrico e mangas 3/4 com punho virado em azul cobalto vibrante.',
+        fabricDetails: 'Crepe Estruturado de Alta Gramatura (92% Viscose Nobre, 8% Elastano).',
+        careInstructions: 'Lavagem suave a 30°C. Passar pelo avesso em temperatura baixa.',
+        isActive: true,
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: 'prod-15',
+        categoryId: 'cat-3',
+        name: 'Calça Jeans Wide Leg Índigo Escuro',
+        slug: 'calca-jeans-wide-leg-indigo-escuro',
+        description:
+          'Jeans de cintura alta com pernas amplas retas, lavagem raw índigo escuro uniforme e pesponto contrastante clássico. Denim macio com caimento alongado.',
+        fabricDetails: '100% Algodão Denim Italiano 12 oz pré-lavado.',
+        careInstructions: 'Lavar do avesso em água fria. Não usar secadora para preservar o índigo.',
+        isActive: true,
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: 'prod-16',
+        categoryId: 'cat-2',
+        name: 'Blusa Acetinada Gola Laço Terracota',
+        slug: 'blusa-acetinada-gola-laco-terracota',
+        description:
+          'Blusa feminina elegante com gola laço drapeada, mangas bispo com punhos abotoados e brilho acetinado sofisticado em tom terracota queimado.',
+        fabricDetails: '100% Seda Georgette Acetinada de Toque Líquido.',
+        careInstructions: 'Lavar à mão com sabão neutro para seda. Passar com vapor leve.',
+        isActive: true,
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: 'prod-17',
+        categoryId: 'cat-6',
+        name: 'Bolsa Tote Couro Estruturado Caramelo',
+        slug: 'bolsa-tote-couro-estruturado-caramelo',
+        description:
+          'Bolsa tote espaçosa em couro bovino texturizado caramelo cognac, alças duplas reforçadas, ferragens douradas escovadas e divisória interna para notebook 14".',
+        fabricDetails: '100% Couro Legítimo Pebble Caramelo. Forro interno em sarja bege.',
+        careInstructions: 'Limpar com pano seco macio. Hidratar o couro semestralmente.',
         isActive: true,
         createdAt: now,
         updatedAt: now,
@@ -1237,6 +1621,31 @@ async function runSeed(): Promise<void> {
       { name: 'Marfim Luminoso', hex: '#F8F6F1' },
       { name: 'Areia Dourada', hex: '#D8CBBB' },
     ], ['36', '38', '40', '42'], 89900, 78900, (s) => (s === '36' ? 4 : 8));
+
+    addVariants('prod-13', 'vestido-longo-fluido-seda-verde-esmeralda', [
+      { name: 'Verde Esmeralda', hex: '#0F6B4E' },
+      { name: 'Verde Floresta', hex: '#184A3B' },
+    ], ['36', '38', '40', '42'], 74900, 65900, (s) => (s === '36' ? 4 : 9));
+
+    addVariants('prod-14', 'vestido-curto-estruturado-crepe-azul-cobalto', [
+      { name: 'Azul Cobalto', hex: '#1254C9' },
+      { name: 'Preto Noir', hex: '#171717' },
+    ], ['36', '38', '40', '42'], 48900, 41900, (s) => (s === '36' ? 4 : 10));
+
+    addVariants('prod-15', 'calca-jeans-wide-leg-indigo-escuro', [
+      { name: 'Índigo Escuro', hex: '#1B2D4E' },
+      { name: 'Azul Médio Vintage', hex: '#3D5F8A' },
+    ], ['36', '38', '40', '42', '44'], 39900, 34900, () => 12);
+
+    addVariants('prod-16', 'blusa-acetinada-gola-laco-terracota', [
+      { name: 'Terracota Queimado', hex: '#B44A26' },
+      { name: 'Champagne Claro', hex: '#EFE0CE' },
+    ], ['PP', 'P', 'M', 'G'], 36900, 31900, () => 11);
+
+    addVariants('prod-17', 'bolsa-tote-couro-estruturado-caramelo', [
+      { name: 'Caramelo Cognac', hex: '#9D5B30' },
+      { name: 'Preto Clássico', hex: '#1A1A1A' },
+    ], ['Único'], 79900, 69900, () => 8);
 
     await tx.insert(productVariants).values(variantRows).onConflictDoNothing();
     await tx.insert(inventory).values(inventoryRows).onConflictDoNothing();
