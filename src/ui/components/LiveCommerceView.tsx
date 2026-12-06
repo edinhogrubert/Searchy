@@ -21,6 +21,7 @@ import {
   Minimize2,
   Radio,
   Lock,
+  Unlock,
   Wifi,
   RefreshCw,
   Settings,
@@ -100,18 +101,22 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
   const [sseConnected, setSseConnected] = useState(true);
 
   // Estados do Player Proprietário Searchy (YouTube IFrame API via postMessage)
-  const [isPlaying, setIsPlaying] = useState(true);
-  const [isMuted, setIsMuted] = useState(true);
+  const [playerActivated, setPlayerActivated] = useState(false);
+  const [playbackConfirmed, setPlaybackConfirmed] = useState(false);
+  const [playerUnlocked, setPlayerUnlocked] = useState(false);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [isMuted, setIsMuted] = useState(false);
   const [volume, setVolume] = useState(100);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [cssFullscreen, setCssFullscreen] = useState(false);
   const [playerReady, setPlayerReady] = useState(false);
   const [videoCurrentTime, setVideoCurrentTime] = useState(0);
   const appliedDeepLinkSeekRef = useRef(false);
+  const pendingVoiceSeekRef = useRef<number | null>(null);
   const preDuckVolumeRef = useRef<number>(100);
   const isDuckedRef = useRef<boolean>(false);
   const volumeRef = useRef<number>(100);
-  const isMutedRef = useRef<boolean>(true);
+  const isMutedRef = useRef<boolean>(false);
 
   // Painel Rápido de Configuração do Link Ao Vivo (para o Admin direto na tela da Live)
   const [showConfigModal, setShowConfigModal] = useState(false);
@@ -262,11 +267,20 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
         const data = JSON.parse(event.data);
         if (data.event === 'onReady') {
           setPlayerReady(true);
+          if (pendingVoiceSeekRef.current !== null) {
+            const target = pendingVoiceSeekRef.current;
+            pendingVoiceSeekRef.current = null;
+            sendPlayerCommand('seekTo', [target, true]);
+            sendPlayerCommand('playVideo');
+          }
         } else if (data.event === 'infoDelivery' && data.info) {
           if (typeof data.info.playerState === 'number') {
-            if (data.info.playerState === 1 || data.info.playerState === 3) {
+            if (data.info.playerState === 1) {
               setIsPlaying(true);
-            } else if (data.info.playerState === 2) {
+              setPlaybackConfirmed(true);
+            } else if (data.info.playerState === 3) {
+              setIsPlaying(true);
+            } else if (data.info.playerState === 2 || data.info.playerState === 0) {
               setIsPlaying(false);
             }
           }
@@ -278,6 +292,9 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
           }
           if (typeof data.info.currentTime === 'number') {
             setVideoCurrentTime(Math.floor(data.info.currentTime));
+            if (data.info.currentTime > 0) {
+              setPlaybackConfirmed(true);
+            }
           }
         }
       } catch {
@@ -287,7 +304,7 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
 
     window.addEventListener('message', handleYoutubeMessage);
     return () => window.removeEventListener('message', handleYoutubeMessage);
-  }, []);
+  }, [sendPlayerCommand]);
 
   // Ticker local suave de 1s quando em reprodução para sincronizar VIDEO_TIME_AUTO mesmo entre eventos infoDelivery
   useEffect(() => {
@@ -310,8 +327,19 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
         }),
         '*'
       );
+      if (pendingVoiceSeekRef.current !== null) {
+        const target = pendingVoiceSeekRef.current;
+        pendingVoiceSeekRef.current = null;
+        sendPlayerCommand('seekTo', [target, true]);
+      }
       sendPlayerCommand('playVideo');
     }
+  };
+
+  const handleActivatePlayer = () => {
+    setPlayerActivated(true);
+    setIsPlaying(true);
+    setIsMuted(false);
   };
 
   // Se cliente abriu via Deep Link com cena específica em modo VIDEO_TIME_AUTO, posiciona o vídeo nessa cena
@@ -335,6 +363,10 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
   }, [playerReady, liveData, deepLinkedSceneId, deepLinkedProductSlug, sendPlayerCommand]);
 
   const handleTogglePlay = () => {
+    if (!playerActivated) {
+      handleActivatePlayer();
+      return;
+    }
     if (isPlaying) {
       sendPlayerCommand('pauseVideo');
       setIsPlaying(false);
@@ -345,6 +377,10 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
   };
 
   const handleUnmuteAndPlay = () => {
+    if (!playerActivated) {
+      handleActivatePlayer();
+      return;
+    }
     sendPlayerCommand('unMute');
     const targetVol = isDuckedRef.current ? 18 : volume > 0 ? volume : 100;
     sendPlayerCommand('setVolume', [targetVol]);
@@ -407,16 +443,28 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
     (targetSeconds: number, shouldPlay: boolean) => {
       const safeSec = Math.max(0, Math.floor(targetSeconds));
       setVideoCurrentTime(safeSec);
+      if (!playerActivated) {
+        pendingVoiceSeekRef.current = safeSec;
+        if (shouldPlay) {
+          setPlayerActivated(true);
+          setIsPlaying(true);
+        }
+        return;
+      }
       sendPlayerCommand('seekTo', [safeSec, true]);
       if (shouldPlay) {
         sendPlayerCommand('playVideo');
         setIsPlaying(true);
       }
     },
-    [sendPlayerCommand]
+    [playerActivated, sendPlayerCommand]
   );
 
   const handleSyncToLiveEdge = () => {
+    if (!playerActivated) {
+      handleActivatePlayer();
+      return;
+    }
     sendPlayerCommand('seekTo', [999999, true]);
     sendPlayerCommand('playVideo');
     setIsPlaying(true);
@@ -994,59 +1042,83 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
                 : 'aspect-video w-full'
             }`}
           >
-            {/* O container do iframe corta bordas excedentes e aplica pointer-events-none para que NENHUM botão ou link nativo do YouTube receba hover ou clique */}
+            {/* Player YouTube com capa sob clique (evita bloqueio anti-bot por autoplay em loop) e opção de destravar */}
             <div className="relative flex-1 w-full h-full overflow-hidden">
-              <iframe
-                key={resolvedVideoId}
-                ref={iframeRef}
-                onLoad={handleIframeLoad}
-                src={`https://www.youtube-nocookie.com/embed/${resolvedVideoId}?autoplay=1&mute=1&playsinline=1&controls=0&rel=0&modestbranding=1&iv_load_policy=3&disablekb=1&fs=0&enablejsapi=1&origin=${originParam}`}
-                title="Transmissão ao Vivo Searchy"
-                className="w-full h-full border-0 pointer-events-none select-none"
-                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                tabIndex={-1}
-              />
-
-              {/* Camada de Interação Proprietária Searchy: Captura 100% dos toques/cliques sobre o vídeo */}
-              <div
-                className="absolute inset-0 z-10 cursor-pointer"
-                onClick={() => {
-                  if (isMuted) {
-                    handleUnmuteAndPlay();
-                  } else {
-                    handleTogglePlay();
-                  }
-                }}
-                onContextMenu={(e) => e.preventDefault()}
-                title={isPlaying ? 'Clique para pausar' : 'Clique para reproduzir'}
-              />
-
-              {/* Botão Central para Ativar o Áudio */}
-              {isMuted && playerReady && (
-                <div className="absolute inset-0 z-20 flex items-center justify-center pointer-events-none">
+              {!playerActivated ? (
+                <div className="relative w-full h-full bg-zinc-950 flex items-center justify-center">
+                  <img
+                    src={`https://i.ytimg.com/vi/${resolvedVideoId}/hqdefault.jpg`}
+                    alt={liveData?.title || 'Capa da Live Searchy'}
+                    className="w-full h-full object-cover opacity-65"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/40 to-black/50" />
                   <button
                     type="button"
-                    onClick={handleUnmuteAndPlay}
-                    className="pointer-events-auto px-4 py-2.5 bg-rose-600/95 hover:bg-rose-500 text-white text-xs sm:text-sm font-black uppercase tracking-wider rounded-xs shadow-2xl border border-rose-400/50 flex items-center gap-2 transition-transform active:scale-95 cursor-pointer animate-bounce"
+                    onClick={handleActivatePlayer}
+                    className="relative z-20 px-5 py-3 bg-rose-600 hover:bg-rose-500 text-white text-xs sm:text-sm font-black uppercase tracking-wider rounded-xs shadow-2xl border border-rose-400/50 flex items-center gap-2.5 transition-transform active:scale-95 cursor-pointer"
                   >
-                    <Volume2 className="w-4 h-4 sm:w-5 sm:h-5" />
-                    <span>Toque para Ativar o Som da Live</span>
+                    <Play className="w-5 h-5 fill-white" />
+                    <span>Assistir Live</span>
                   </button>
                 </div>
-              )}
+              ) : (
+                <>
+                  <iframe
+                    key={`${resolvedVideoId}-${playerUnlocked ? 'open' : 'shield'}`}
+                    ref={iframeRef}
+                    onLoad={handleIframeLoad}
+                    src={`https://www.youtube.com/embed/${resolvedVideoId}?autoplay=1&mute=0&playsinline=1&controls=${playerUnlocked ? 1 : 0}&rel=0&modestbranding=1&iv_load_policy=3&disablekb=${playerUnlocked ? 0 : 1}&fs=0&enablejsapi=1&origin=${originParam}`}
+                    title="Transmissão ao Vivo Searchy"
+                    className={`w-full h-full border-0 ${playerUnlocked ? '' : 'pointer-events-none select-none'}`}
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                    referrerPolicy="strict-origin-when-cross-origin"
+                    tabIndex={playerUnlocked ? 0 : -1}
+                  />
 
-              {/* Indicador Central quando Pausado (cobre toda a tela para ocultar sugestões do YouTube) */}
-              {!isPlaying && !isMuted && (
-                <div className="absolute inset-0 z-20 flex items-center justify-center pointer-events-auto bg-zinc-950/90 backdrop-blur-md">
-                  <button
-                    type="button"
-                    onClick={handleTogglePlay}
-                    className="px-5 py-3 bg-rose-600 hover:bg-rose-500 text-white text-xs sm:text-sm font-black uppercase tracking-wider rounded-xs shadow-2xl border border-rose-400/40 flex items-center gap-2 transition-all cursor-pointer"
-                  >
-                    <Play className="w-4 h-4 fill-white" />
-                    <span>Continuar Assistindo à Live</span>
-                  </button>
-                </div>
+                  {/* Camada de Interação Proprietária Searchy (removida quando usuário clica em Destravar Player) */}
+                  {!playerUnlocked && (
+                    <div
+                      className="absolute inset-0 z-10 cursor-pointer"
+                      onClick={() => {
+                        if (isMuted) {
+                          handleUnmuteAndPlay();
+                        } else {
+                          handleTogglePlay();
+                        }
+                      }}
+                      onContextMenu={(e) => e.preventDefault()}
+                      title={isPlaying ? 'Clique para pausar' : 'Clique para reproduzir'}
+                    />
+                  )}
+
+                  {/* Botão Central para Ativar o Áudio — só aparece quando o vídeo já confirmou reprodução e está mudo */}
+                  {isMuted && playbackConfirmed && !playerUnlocked && (
+                    <div className="absolute inset-0 z-20 flex items-center justify-center pointer-events-none">
+                      <button
+                        type="button"
+                        onClick={handleUnmuteAndPlay}
+                        className="pointer-events-auto px-4 py-2.5 bg-rose-600/95 hover:bg-rose-500 text-white text-xs sm:text-sm font-black uppercase tracking-wider rounded-xs shadow-2xl border border-rose-400/50 flex items-center gap-2 transition-transform active:scale-95 cursor-pointer"
+                      >
+                        <Volume2 className="w-4 h-4 sm:w-5 sm:h-5" />
+                        <span>Toque para Ativar o Som</span>
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Indicador Central quando Pausado (somente após reprodução confirmada e no modo blindado) */}
+                  {!isPlaying && playbackConfirmed && !isMuted && !playerUnlocked && (
+                    <div className="absolute inset-0 z-20 flex items-center justify-center pointer-events-auto bg-zinc-950/90 backdrop-blur-md">
+                      <button
+                        type="button"
+                        onClick={handleTogglePlay}
+                        className="px-5 py-3 bg-rose-600 hover:bg-rose-500 text-white text-xs sm:text-sm font-black uppercase tracking-wider rounded-xs shadow-2xl border border-rose-400/40 flex items-center gap-2 transition-all cursor-pointer"
+                      >
+                        <Play className="w-4 h-4 fill-white" />
+                        <span>Continuar Assistindo à Live</span>
+                      </button>
+                    </div>
+                  )}
+                </>
               )}
 
               {/* Reações Flutuantes sobre o Vídeo */}
@@ -1132,10 +1204,35 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
               </div>
 
               <div className="flex items-center gap-2">
-                <span className="hidden md:flex items-center gap-1 px-2 py-1 rounded-xs text-[10px] font-mono bg-zinc-900 border border-zinc-800 text-emerald-400">
-                  <Lock className="w-3 h-3" />
-                  <span>Player Searchy Blindado</span>
-                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!playerActivated) setPlayerActivated(true);
+                    setPlayerUnlocked((prev) => !prev);
+                  }}
+                  className={`flex items-center gap-1 px-2 py-1 rounded-xs text-[10px] font-mono border transition-colors cursor-pointer ${
+                    playerUnlocked
+                      ? 'bg-amber-500/20 border-amber-500/50 text-amber-300 hover:bg-amber-500/30'
+                      : 'bg-zinc-900 border-zinc-800 text-emerald-400 hover:bg-zinc-800'
+                  }`}
+                  title={
+                    playerUnlocked
+                      ? 'Voltar para o modo protegido do player'
+                      : 'Destravar player caso o YouTube peça confirmação ou controles nativos'
+                  }
+                >
+                  {playerUnlocked ? (
+                    <>
+                      <Unlock className="w-3 h-3" />
+                      <span className="hidden sm:inline">Player Destravado</span>
+                    </>
+                  ) : (
+                    <>
+                      <Lock className="w-3 h-3" />
+                      <span className="hidden sm:inline">Destravar Player</span>
+                    </>
+                  )}
+                </button>
 
                 <button
                   type="button"

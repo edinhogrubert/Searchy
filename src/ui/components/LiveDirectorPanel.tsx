@@ -941,10 +941,11 @@ export const LiveDirectorPanel: React.FC<LiveDirectorPanelProps> = ({
                 key={detectedYoutubeId}
                 ref={monitorIframeRef}
                 onLoad={handleMonitorLoad}
-                src={`https://www.youtube-nocookie.com/embed/${detectedYoutubeId}?autoplay=0&mute=1&playsinline=1&controls=1&rel=0&enablejsapi=1${origin ? `&origin=${encodeURIComponent(origin)}` : ''}`}
+                src={`https://www.youtube.com/embed/${detectedYoutubeId}?autoplay=0&mute=1&playsinline=1&controls=1&rel=0&enablejsapi=1${origin ? `&origin=${encodeURIComponent(origin)}` : ''}`}
                 title="Monitor do Diretor Searchy"
                 className="w-full h-full border-0"
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                referrerPolicy="strict-origin-when-cross-origin"
               />
             </div>
             <div className="px-3 py-2 bg-zinc-900/90 border-t border-zinc-800 flex items-center justify-between text-[11px] text-zinc-300">
