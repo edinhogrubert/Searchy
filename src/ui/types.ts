@@ -10,12 +10,14 @@ import type {
   PricingAuditReport,
   PricingProtectionConfig,
 } from '../shared/domain/pricingAudit.ts';
+import type { LiveVoicePublicState } from '../shared/domain/liveVoice.ts';
 
 export type {
   LivePlaybackMode,
   LiveQuickReply,
   LiveStoryboardEnrichedScene,
   LiveStoryboardScene,
+  LiveVoicePublicState,
   PricingAuditFinding,
   PricingAuditReport,
   PricingProtectionConfig,
@@ -279,6 +281,7 @@ export interface LiveSessionData {
   startedAt: string | null;
   updatedAt: string;
   activeProduct?: LiveActiveProduct | null;
+  voiceNarration?: LiveVoicePublicState;
   chatMessages: LiveChatMessage[];
 }
 

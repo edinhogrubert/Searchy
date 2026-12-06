@@ -38,6 +38,7 @@ import {
   formatSecondsToMMSS,
   resolveSceneForElapsedSeconds,
 } from '../../shared/domain/liveStoryboard.ts';
+import { LiveVoiceListenerBar } from './LiveVoiceListenerBar.tsx';
 
 interface LiveCommerceViewProps {
   onClose: () => void;
@@ -107,6 +108,10 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
   const [playerReady, setPlayerReady] = useState(false);
   const [videoCurrentTime, setVideoCurrentTime] = useState(0);
   const appliedDeepLinkSeekRef = useRef(false);
+  const preDuckVolumeRef = useRef<number>(100);
+  const isDuckedRef = useRef<boolean>(false);
+  const volumeRef = useRef<number>(100);
+  const isMutedRef = useRef<boolean>(true);
 
   // Painel Rápido de Configuração do Link Ao Vivo (para o Admin direto na tela da Live)
   const [showConfigModal, setShowConfigModal] = useState(false);
@@ -341,7 +346,8 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
 
   const handleUnmuteAndPlay = () => {
     sendPlayerCommand('unMute');
-    sendPlayerCommand('setVolume', [volume > 0 ? volume : 100]);
+    const targetVol = isDuckedRef.current ? 18 : volume > 0 ? volume : 100;
+    sendPlayerCommand('setVolume', [targetVol]);
     sendPlayerCommand('playVideo');
     setIsMuted(false);
     setIsPlaying(true);
@@ -369,6 +375,46 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
       setIsMuted(true);
     }
   };
+
+  useEffect(() => {
+    volumeRef.current = volume;
+  }, [volume]);
+
+  useEffect(() => {
+    isMutedRef.current = isMuted;
+  }, [isMuted]);
+
+  const handleVoiceAutoDuck = useCallback(
+    (duckActive: boolean) => {
+      if (duckActive === isDuckedRef.current) return;
+      if (duckActive) {
+        isDuckedRef.current = true;
+        preDuckVolumeRef.current = volumeRef.current > 20 ? volumeRef.current : 100;
+        if (!isMutedRef.current) {
+          sendPlayerCommand('setVolume', [18]);
+        }
+      } else {
+        isDuckedRef.current = false;
+        if (!isMutedRef.current) {
+          sendPlayerCommand('setVolume', [preDuckVolumeRef.current || 100]);
+        }
+      }
+    },
+    [sendPlayerCommand]
+  );
+
+  const handleVoiceSyncVideo = useCallback(
+    (targetSeconds: number, shouldPlay: boolean) => {
+      const safeSec = Math.max(0, Math.floor(targetSeconds));
+      setVideoCurrentTime(safeSec);
+      sendPlayerCommand('seekTo', [safeSec, true]);
+      if (shouldPlay) {
+        sendPlayerCommand('playVideo');
+        setIsPlaying(true);
+      }
+    },
+    [sendPlayerCommand]
+  );
 
   const handleSyncToLiveEdge = () => {
     sendPlayerCommand('seekTo', [999999, true]);
@@ -528,7 +574,8 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
     : storyboardScenes.find((s) => s.id === liveData?.activeSceneId) || null;
 
   const activeProduct: LiveActiveProduct | null = (() => {
-    if (isVideoTimeAuto && matchedVideoScene) {
+    if (isVideoTimeAuto) {
+      if (!matchedVideoScene) return null;
       const savingsCents = Math.max(
         0,
         matchedVideoScene.originalPriceCents - matchedVideoScene.livePriceCents
@@ -1116,6 +1163,14 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
             </div>
           </div>
 
+          <LiveVoiceListenerBar
+            voiceNarration={liveData?.voiceNarration}
+            viewerName={userName}
+            currentVideoSeconds={videoCurrentTime}
+            onSyncVideoSeconds={handleVoiceSyncVideo}
+            onAutoDuckChange={handleVoiceAutoDuck}
+          />
+
           <div className="bg-zinc-900 border border-zinc-800 p-2.5 rounded-xs flex items-center justify-between">
             <div className="flex items-center gap-2">
               <span className="text-xs text-zinc-400 hidden sm:inline">Reações da Live:</span>
@@ -1187,6 +1242,7 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
                     >
                       <span className="text-[10px] font-mono text-amber-400 block">
                         {formatSecondsToMMSS(scene.startSeconds)}
+                        {scene.endSeconds ? `–${formatSecondsToMMSS(scene.endSeconds)}` : ''}
                       </span>
                       <span className="text-[11px] font-bold whitespace-nowrap block">
                         {scene.productName.slice(0, 22)}

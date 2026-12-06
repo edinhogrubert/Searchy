@@ -27,6 +27,7 @@ import {
   ExternalLink,
   Sliders,
   Sparkles,
+  Wand2,
 } from 'lucide-react';
 import { formatBRL } from '../../shared/domain/money.ts';
 import {
@@ -34,11 +35,14 @@ import {
   LivePlaybackMode,
   LiveQuickReply,
   LiveStoryboardScene,
+  SmartStoryboardBaseItem,
   buildLiveDirectLink,
   formatSecondsToMMSS,
   parseMMSSToSeconds,
 } from '../../shared/domain/liveStoryboard.ts';
 import { LiveSaleRecord, LiveSessionData, StoreSettings } from '../types.ts';
+import { SmartStoryboardBuilder } from './SmartStoryboardBuilder.tsx';
+import { LiveVoiceHostControl } from './LiveVoiceHostControl.tsx';
 
 interface LiveDirectorPanelProps {
   liveSession: LiveSessionData | null;
@@ -125,10 +129,15 @@ export const LiveDirectorPanel: React.FC<LiveDirectorPanelProps> = ({
   const [chatFilter, setChatFilter] = useState<'ALL' | 'CUSTOMERS'>('ALL');
   const [sendingChat, setSendingChat] = useState(false);
 
-  // Monitor de Vídeo do Diretor (rastreia tempo em MM:SS do player YouTube)
+  // Monitor de Vídeo do Diretor (rastreia tempo em MM:SS e duração do player YouTube)
   const monitorIframeRef = useRef<HTMLIFrameElement>(null);
+  const storyboardSectionRef = useRef<HTMLDivElement>(null);
   const [monitorSeconds, setMonitorSeconds] = useState<number>(0);
+  const [monitorDurationSeconds, setMonitorDurationSeconds] = useState<number>(0);
   const [monitorPlaying, setMonitorPlaying] = useState<boolean>(false);
+  const [showSmartBuilder, setShowSmartBuilder] = useState<boolean>(true);
+  const [smartBaseItems, setSmartBaseItems] = useState<SmartStoryboardBaseItem[]>([]);
+  const [initializedSmartItems, setInitializedSmartItems] = useState<boolean>(false);
 
   // Relógio da Estreia Sincronizada
   const [premiereClockSec, setPremiereClockSec] = useState<number>(
@@ -168,6 +177,84 @@ export const LiveDirectorPanel: React.FC<LiveDirectorPanelProps> = ({
     }
   }, [products, sceneProductId]);
 
+  // Inicializa peças-base do Distribuidor Inteligente a partir do storyboard salvo (ou primeiras 4 peças)
+  useEffect(() => {
+    if (initializedSmartItems || products.length === 0) return;
+    const seen = new Set<string>();
+    const extracted: SmartStoryboardBaseItem[] = [];
+
+    for (const sc of scenes) {
+      if (!sc.productId || seen.has(sc.productId)) continue;
+      seen.add(sc.productId);
+      const prod = products.find((p) => p.id === sc.productId);
+      extracted.push({
+        productId: sc.productId,
+        title: (sc.title || prod?.name || 'Oferta Live').replace(/\s*•\s*Giro\s+\d+$/i, ''),
+        variantId: sc.variantId ?? null,
+        discountPercent: sc.discountPercent ?? flashDiscount,
+        customLivePriceCents: sc.customLivePriceCents ?? null,
+        pinnedMessage: sc.pinnedMessage,
+        hostNote: sc.hostNote,
+      });
+    }
+
+    if (extracted.length === 0) {
+      for (const prod of products.slice(0, 4)) {
+        extracted.push({
+          productId: prod.id,
+          title: prod.name,
+          variantId: null,
+          discountPercent: flashDiscount,
+          customLivePriceCents: null,
+        });
+      }
+    }
+
+    setSmartBaseItems(extracted);
+    setInitializedSmartItems(true);
+  }, [products, scenes, flashDiscount, initializedSmartItems]);
+
+  const handleToggleProductInSmartStoryboard = (product: any) => {
+    setSmartBaseItems((prev) => {
+      const exists = prev.some((item) => item.productId === product.id);
+      if (exists) {
+        return prev.filter((item) => item.productId !== product.id);
+      }
+      return [
+        ...prev,
+        {
+          productId: product.id,
+          title: product.name,
+          variantId: null,
+          discountPercent: flashDiscount,
+          customLivePriceCents: null,
+        },
+      ];
+    });
+  };
+
+  const handleAddVisibleToSmartStoryboard = (visibleProducts: any[]) => {
+    setSmartBaseItems((prev) => {
+      const existing = new Set(prev.map((item) => item.productId));
+      const toAdd: SmartStoryboardBaseItem[] = [];
+      for (const prod of visibleProducts) {
+        if (!existing.has(prod.id)) {
+          existing.add(prod.id);
+          toAdd.push({
+            productId: prod.id,
+            title: prod.name,
+            variantId: null,
+            discountPercent: flashDiscount,
+            customLivePriceCents: null,
+          });
+        }
+      }
+      if (toAdd.length === 0) return prev;
+      showNotification(`${toAdd.length} peça(s) adicionada(s) às peças para rodar no Storyboard!`);
+      return [...prev, ...toAdd];
+    });
+  };
+
   // Contador local de estreia quando SERVER_PREMIERE_AUTO está ativo
   useEffect(() => {
     if (playbackMode !== 'SERVER_PREMIERE_AUTO' || !liveSession?.timelineStartedAt) return;
@@ -180,15 +267,30 @@ export const LiveDirectorPanel: React.FC<LiveDirectorPanelProps> = ({
     return () => clearInterval(timer);
   }, [playbackMode, liveSession?.timelineStartedAt]);
 
-  // Escuta tempo atual do player YouTube do Monitor do Diretor
+  const detectedYoutubeId = extractYoutubeIdClient(youtubeUrlInput);
+
+  // Zera duração/tempo detectado quando o administrador troca o vídeo do YouTube
+  useEffect(() => {
+    setMonitorDurationSeconds(0);
+    setMonitorSeconds(0);
+    setMonitorPlaying(false);
+  }, [detectedYoutubeId]);
+
+  // Escuta tempo atual e duração total do player YouTube do Monitor do Diretor
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       if (typeof event.data !== 'string') return;
       try {
         const payload = JSON.parse(event.data);
-        if (payload.event === 'infoDelivery' && payload.info) {
+        if (
+          (payload.event === 'infoDelivery' || payload.event === 'initialDelivery') &&
+          payload.info
+        ) {
           if (typeof payload.info.currentTime === 'number') {
             setMonitorSeconds(Math.floor(payload.info.currentTime));
+          }
+          if (typeof payload.info.duration === 'number' && payload.info.duration > 0) {
+            setMonitorDurationSeconds(Math.round(payload.info.duration));
           }
           if (typeof payload.info.playerState === 'number') {
             setMonitorPlaying(payload.info.playerState === 1 || payload.info.playerState === 3);
@@ -248,16 +350,20 @@ export const LiveDirectorPanel: React.FC<LiveDirectorPanelProps> = ({
   };
 
   const handleMonitorLoad = () => {
-    const win = monitorIframeRef.current?.contentWindow;
-    if (!win) return;
-    win.postMessage(
-      JSON.stringify({
-        event: 'listening',
-        id: 'searchy-director-monitor',
-        channel: 'widget',
-      }),
-      '*'
-    );
+    const postListening = () => {
+      const win = monitorIframeRef.current?.contentWindow;
+      if (!win) return;
+      win.postMessage(
+        JSON.stringify({
+          event: 'listening',
+          id: 'searchy-director-monitor',
+          channel: 'widget',
+        }),
+        '*'
+      );
+    };
+    postListening();
+    window.setTimeout(postListening, 700);
   };
 
   const sendMonitorCommand = (func: string, args: unknown[] = []) => {
@@ -382,16 +488,18 @@ export const LiveDirectorPanel: React.FC<LiveDirectorPanelProps> = ({
   const handleSaveStoryboard = async (
     nextScenes = scenes,
     nextQuickReplies = quickReplies,
-    toastMsg = 'Storyboard e Respostas Rápidas salvos no servidor!'
+    toastMsg = 'Storyboard e Respostas Rápidas salvos no servidor!',
+    overridePlaybackMode?: LivePlaybackMode
   ) => {
     setSavingStoryboard(true);
     try {
       const sorted = [...nextScenes].sort((a, b) => a.startSeconds - b.startSeconds);
+      const effectiveMode = overridePlaybackMode || playbackMode;
       const res = await authFetch('/api/v1/admin/live/storyboard', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          playbackMode,
+          playbackMode: effectiveMode,
           storyboard: sorted,
           quickReplies: nextQuickReplies,
         }),
@@ -450,6 +558,7 @@ export const LiveDirectorPanel: React.FC<LiveDirectorPanelProps> = ({
       ? Math.round(Number(sceneCustomPriceReais.replace(',', '.')) * 100)
       : null;
 
+    const existingScene = editingSceneId ? scenes.find((s) => s.id === editingSceneId) : undefined;
     const sceneObj: LiveStoryboardScene = {
       id: editingSceneId || `scene-${Date.now()}`,
       title: sceneTitle.trim() || prod?.name || 'Oferta da Cena',
@@ -458,6 +567,11 @@ export const LiveDirectorPanel: React.FC<LiveDirectorPanelProps> = ({
       discountPercent: Math.min(90, Math.max(0, Number(sceneDiscount) || 0)),
       customLivePriceCents: parsedPrice && parsedPrice > 0 ? parsedPrice : null,
       startSeconds: parsedSeconds,
+      endSeconds:
+        existingScene?.endSeconds && existingScene.endSeconds > parsedSeconds
+          ? existingScene.endSeconds
+          : undefined,
+      cycleNumber: existingScene?.cycleNumber,
       pinnedMessage: scenePinnedMessage.trim() || undefined,
       hostNote: sceneHostNote.trim() || undefined,
     };
@@ -600,7 +714,6 @@ export const LiveDirectorPanel: React.FC<LiveDirectorPanelProps> = ({
   };
 
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
-  const detectedYoutubeId = extractYoutubeIdClient(youtubeUrlInput);
   const storeWaDigits = sanitizeWhatsappDigits(storeSettings?.contact?.whatsapp);
 
   const visibleChatMessages = (liveSession?.chatMessages || []).filter((m) =>
@@ -801,6 +914,9 @@ export const LiveDirectorPanel: React.FC<LiveDirectorPanelProps> = ({
               <div className="flex items-center gap-2">
                 <span className="text-[11px] font-mono bg-zinc-800 px-2 py-0.5 rounded-xs text-amber-300">
                   Tempo: {formatSecondsToMMSS(monitorSeconds)}
+                  {monitorDurationSeconds > 0
+                    ? ` / ${formatSecondsToMMSS(monitorDurationSeconds)}`
+                    : ''}
                 </span>
                 <button
                   type="button"
@@ -825,7 +941,7 @@ export const LiveDirectorPanel: React.FC<LiveDirectorPanelProps> = ({
                 key={detectedYoutubeId}
                 ref={monitorIframeRef}
                 onLoad={handleMonitorLoad}
-                src={`https://www.youtube-nocookie.com/embed/${detectedYoutubeId}?autoplay=0&mute=1&playsinline=1&controls=1&rel=0&enablejsapi=1`}
+                src={`https://www.youtube-nocookie.com/embed/${detectedYoutubeId}?autoplay=0&mute=1&playsinline=1&controls=1&rel=0&enablejsapi=1${origin ? `&origin=${encodeURIComponent(origin)}` : ''}`}
                 title="Monitor do Diretor Searchy"
                 className="w-full h-full border-0"
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
@@ -845,6 +961,15 @@ export const LiveDirectorPanel: React.FC<LiveDirectorPanelProps> = ({
               </button>
             </div>
           </div>
+
+          <LiveVoiceHostControl
+            authFetch={authFetch}
+            hostDisplayName={user?.name || 'Apresentador Searchy'}
+            monitorSeconds={monitorSeconds}
+            monitorPlaying={monitorPlaying}
+            serverVoiceState={liveSession?.voiceNarration}
+            showNotification={showNotification}
+          />
 
           <div className="bg-white border border-zinc-200 p-5 rounded-xs shadow-xs space-y-3">
             <h3 className="text-xs uppercase tracking-wider font-bold text-zinc-900 pb-2 border-b border-zinc-100">
@@ -1210,7 +1335,10 @@ export const LiveDirectorPanel: React.FC<LiveDirectorPanelProps> = ({
       </div>
 
       {/* Editor e Controle do Storyboard (Roteiro de Cenas & Preços) */}
-      <div className="bg-white border border-zinc-200 rounded-xs shadow-xs p-5 space-y-4">
+      <div
+        ref={storyboardSectionRef}
+        className="bg-white border border-zinc-200 rounded-xs shadow-xs p-5 space-y-4"
+      >
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-zinc-100">
           <div>
             <h3 className="text-sm font-black text-zinc-950 flex items-center gap-2">
@@ -1221,21 +1349,63 @@ export const LiveDirectorPanel: React.FC<LiveDirectorPanelProps> = ({
               Planeje cada troca antes da live. Você pode disparar qualquer cena manualmente durante o ao vivo ou deixar no automático pelo tempo do vídeo/estreia.
             </p>
           </div>
-          <button
-            type="button"
-            disabled={savingStoryboard}
-            onClick={() => handleSaveStoryboard(scenes, quickReplies)}
-            className="px-4 py-2 bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-bold uppercase rounded-xs cursor-pointer shrink-0"
-          >
-            {savingStoryboard ? 'Salvando...' : 'Salvar Storyboard'}
-          </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowSmartBuilder((v) => !v)}
+              className={`px-3 py-2 text-xs font-bold uppercase rounded-xs border flex items-center gap-1.5 cursor-pointer transition-colors ${
+                showSmartBuilder
+                  ? 'bg-rose-50 text-rose-700 border-rose-300 hover:bg-rose-100'
+                  : 'bg-white text-zinc-800 border-zinc-300 hover:bg-zinc-50'
+              }`}
+            >
+              <Wand2 className="w-3.5 h-3.5" />
+              <span>{showSmartBuilder ? 'Ocultar Distribuidor' : 'Distribuidor Inteligente'}</span>
+            </button>
+            <button
+              type="button"
+              disabled={savingStoryboard}
+              onClick={() => handleSaveStoryboard(scenes, quickReplies)}
+              className="px-4 py-2 bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-bold uppercase rounded-xs cursor-pointer"
+            >
+              {savingStoryboard ? 'Salvando...' : 'Salvar Storyboard'}
+            </button>
+          </div>
         </div>
+
+        {/* Distribuidor Inteligente por Duração do Vídeo (Números Redondos) */}
+        {showSmartBuilder && (
+          <SmartStoryboardBuilder
+            products={products}
+            baseItems={smartBaseItems}
+            setBaseItems={setSmartBaseItems}
+            detectedDurationSeconds={monitorDurationSeconds}
+            defaultDiscount={flashDiscount}
+            currentPlaybackMode={playbackMode}
+            saving={savingStoryboard}
+            onApplyPlan={async (generatedScenes, switchToVideoAuto, summaryText) => {
+              setScenes(generatedScenes);
+              const nextMode: LivePlaybackMode = switchToVideoAuto
+                ? 'VIDEO_TIME_AUTO'
+                : playbackMode;
+              if (switchToVideoAuto) {
+                setPlaybackMode('VIDEO_TIME_AUTO');
+              }
+              await handleSaveStoryboard(
+                generatedScenes,
+                quickReplies,
+                `Storyboard inteligente aplicado: ${summaryText}`,
+                nextMode
+              );
+            }}
+          />
+        )}
 
         {/* Lista de Cenas Cadastradas */}
         <div className="space-y-2">
           {scenes.length === 0 ? (
             <div className="p-6 text-center text-xs text-zinc-500 border border-dashed border-zinc-300 rounded-xs">
-              Nenhuma cena no roteiro ainda. Adicione a primeira peça abaixo.
+              Nenhuma cena no roteiro ainda. Use o Distribuidor Inteligente acima ou adicione a primeira peça abaixo.
             </div>
           ) : (
             scenes.map((scene, index) => {
@@ -1261,6 +1431,7 @@ export const LiveDirectorPanel: React.FC<LiveDirectorPanelProps> = ({
                   <div className="flex items-center gap-3 min-w-0">
                     <div className="px-2.5 py-1.5 bg-zinc-950 text-white font-mono text-xs font-bold rounded-xs shrink-0">
                       {formatSecondsToMMSS(scene.startSeconds)}
+                      {scene.endSeconds ? ` → ${formatSecondsToMMSS(scene.endSeconds)}` : ''}
                     </div>
                     <img
                       src={
@@ -1277,6 +1448,11 @@ export const LiveDirectorPanel: React.FC<LiveDirectorPanelProps> = ({
                         <span className="font-bold text-xs text-zinc-950 truncate">
                           {index + 1}. {scene.title}
                         </span>
+                        {(scene.cycleNumber || 1) > 1 && (
+                          <span className="px-1.5 py-0.5 bg-zinc-200 text-zinc-800 text-[9px] font-black uppercase rounded-xs">
+                            Giro {scene.cycleNumber}
+                          </span>
+                        )}
                         {isCurrentScene && (
                           <span className="px-1.5 py-0.5 bg-rose-600 text-white text-[9px] font-black uppercase rounded-xs animate-pulse">
                             NO AR AGORA
@@ -1657,119 +1833,200 @@ export const LiveDirectorPanel: React.FC<LiveDirectorPanelProps> = ({
         </div>
       </div>
 
-      {/* Disparo Rápido Fora do Roteiro (Catálogo Completo) */}
-      <div className="bg-white border border-zinc-200 rounded-xs shadow-xs p-5 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-zinc-100">
-          <div>
-            <h3 className="text-sm font-bold text-zinc-950 flex items-center gap-2">
-              <Zap className="w-4 h-4 text-amber-500 fill-amber-500" />
-              Disparo Rápido Fora do Roteiro (Catálogo Completo)
-            </h3>
-            <p className="text-xs text-zinc-500">
-              Precisa mostrar uma peça surpresa fora do Storyboard? Dispare com 1 clique usando o desconto padrão ({flashDiscount}%).
-            </p>
-          </div>
-          <div className="relative">
-            <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-2.5" />
-            <input
-              type="text"
-              value={catalogSearch}
-              onChange={(e) => setCatalogSearch(e.target.value)}
-              placeholder="Buscar peça do acervo..."
-              className="pl-8 pr-3 py-1.5 text-xs border border-zinc-300 rounded-xs w-56 sm:w-64"
-            />
-          </div>
-        </div>
+      {/* Disparo Rápido Fora do Roteiro & Seleção Visual para o Storyboard (Catálogo Completo) */}
+      {(() => {
+        const filteredCatalogProducts = products.filter(
+          (p) =>
+            !catalogSearch ||
+            p.name.toLowerCase().includes(catalogSearch.toLowerCase()) ||
+            p.slug.toLowerCase().includes(catalogSearch.toLowerCase())
+        );
+        const notYetSelectedCount = filteredCatalogProducts.filter(
+          (p) => !smartBaseItems.some((b) => b.productId === p.id)
+        ).length;
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-          {products
-            .filter(
-              (p) =>
-                !catalogSearch ||
-                p.name.toLowerCase().includes(catalogSearch.toLowerCase()) ||
-                p.slug.toLowerCase().includes(catalogSearch.toLowerCase())
-            )
-            .map((product) => {
-              const isCurrentlyActive = liveSession?.activeProductId === product.id;
-              const basePrice = product.variants?.[0]?.priceCents || 29900;
-              const liveDiscountedPrice = Math.round(basePrice * (1 - flashDiscount / 100));
+        return (
+          <div className="bg-white border border-zinc-200 rounded-xs shadow-xs p-5 space-y-4">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3 border-b border-zinc-100">
+              <div>
+                <h3 className="text-sm font-bold text-zinc-950 flex items-center gap-2">
+                  <Zap className="w-4 h-4 text-amber-500 fill-amber-500" />
+                  Catálogo Completo: Selecionar para o Storyboard ou Disparar Agora
+                </h3>
+                <p className="text-xs text-zinc-500">
+                  Marque <strong>"Rodar no Storyboard"</strong> nas fotos que deseja incluir na distribuição automática acima, ou clique em <strong>Disparar Agora</strong> ({flashDiscount}% OFF).
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {notYetSelectedCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => handleAddVisibleToSmartStoryboard(filteredCatalogProducts)}
+                    className="px-2.5 py-1.5 bg-zinc-100 hover:bg-zinc-200 text-zinc-900 border border-zinc-300 text-[11px] font-bold rounded-xs cursor-pointer whitespace-nowrap"
+                  >
+                    + Selecionar visíveis ({notYetSelectedCount})
+                  </button>
+                )}
+                {smartBaseItems.length > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSmartBaseItems([]);
+                        showNotification('Todas as peças foram removidas da fila do Storyboard.');
+                      }}
+                      className="px-2.5 py-1.5 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-[11px] font-bold rounded-xs flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>Limpar seleção ({smartBaseItems.length})</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowSmartBuilder(true);
+                        storyboardSectionRef.current?.scrollIntoView({
+                          behavior: 'smooth',
+                          block: 'start',
+                        });
+                      }}
+                      className="px-2.5 py-1.5 bg-zinc-950 hover:bg-black text-white text-[11px] font-bold rounded-xs flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                    >
+                      <ArrowUp className="w-3 h-3 text-amber-400" />
+                      <span>Ver no Storyboard ({smartBaseItems.length})</span>
+                    </button>
+                  </>
+                )}
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-2.5" />
+                  <input
+                    type="text"
+                    value={catalogSearch}
+                    onChange={(e) => setCatalogSearch(e.target.value)}
+                    placeholder="Buscar peça do acervo..."
+                    className="pl-8 pr-3 py-1.5 text-xs border border-zinc-300 rounded-xs w-52 sm:w-60"
+                  />
+                </div>
+              </div>
+            </div>
 
-              return (
-                <div
-                  key={product.id}
-                  className={`border rounded-xs p-3.5 flex flex-col justify-between transition-all ${
-                    isCurrentlyActive
-                      ? 'border-rose-500 bg-rose-50/40 ring-2 ring-rose-500/20 shadow-md'
-                      : 'border-zinc-200 bg-white hover:border-zinc-300'
-                  }`}
-                >
-                  <div>
-                    <div className="relative aspect-3/4 w-full bg-zinc-100 rounded-xs overflow-hidden mb-2.5 border border-zinc-200">
-                      <img
-                        src={
-                          product.coverImage ||
-                          product.primaryImage ||
-                          product.images?.[0]?.url ||
-                          '/assets/aistudio/image_e205ea13.png'
-                        }
-                        alt={product.name}
-                        className="w-full h-full object-cover"
-                      />
-                      {isCurrentlyActive && (
-                        <span className="absolute top-2 left-2 bg-rose-600 text-white font-black text-[9px] uppercase tracking-widest px-2 py-0.5 rounded-xs shadow-md animate-pulse">
-                          NO AR AGORA
-                        </span>
-                      )}
-                    </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+              {filteredCatalogProducts.map((product) => {
+                const isCurrentlyActive = liveSession?.activeProductId === product.id;
+                const storyboardIndex = smartBaseItems.findIndex(
+                  (item) => item.productId === product.id
+                );
+                const isInStoryboard = storyboardIndex !== -1;
+                const basePrice = product.variants?.[0]?.priceCents || 29900;
+                const liveDiscountedPrice = Math.round(basePrice * (1 - flashDiscount / 100));
 
-                    <span className="text-[10px] text-zinc-400 font-mono uppercase tracking-wider block">
-                      {product.categoryName || product.category?.name || 'Coleção'}
-                    </span>
-                    <h4 className="font-bold text-xs text-zinc-950 line-clamp-2 leading-tight mt-0.5">
-                      {product.name}
-                    </h4>
+                return (
+                  <div
+                    key={product.id}
+                    className={`border rounded-xs p-3.5 flex flex-col justify-between transition-all ${
+                      isCurrentlyActive
+                        ? 'border-rose-500 bg-rose-50/40 ring-2 ring-rose-500/20 shadow-md'
+                        : isInStoryboard
+                          ? 'border-emerald-500 bg-emerald-50/25 ring-1 ring-emerald-500/20 shadow-xs'
+                          : 'border-zinc-200 bg-white hover:border-zinc-300'
+                    }`}
+                  >
+                    <div>
+                      <div className="relative aspect-3/4 w-full bg-zinc-100 rounded-xs overflow-hidden mb-2.5 border border-zinc-200">
+                        <img
+                          src={
+                            product.coverImage ||
+                            product.primaryImage ||
+                            product.images?.[0]?.url ||
+                            '/assets/aistudio/image_e205ea13.png'
+                          }
+                          alt={product.name}
+                          className="w-full h-full object-cover"
+                        />
+                        {isCurrentlyActive && (
+                          <span className="absolute top-2 left-2 bg-rose-600 text-white font-black text-[9px] uppercase tracking-widest px-2 py-0.5 rounded-xs shadow-md animate-pulse">
+                            NO AR AGORA
+                          </span>
+                        )}
+                        {isInStoryboard && (
+                          <span className="absolute top-2 right-2 bg-emerald-600 text-white font-black text-[9px] uppercase tracking-wider px-2 py-0.5 rounded-xs shadow-md flex items-center gap-1">
+                            <Check className="w-3 h-3" />#{storyboardIndex + 1} Storyboard
+                          </span>
+                        )}
+                      </div>
 
-                    <div className="mt-2 flex items-baseline justify-between">
-                      <div>
-                        <span className="text-xs font-bold text-rose-600 font-mono">
-                          {formatBRL(liveDiscountedPrice)}
-                        </span>
-                        <span className="text-[10px] text-zinc-400 line-through font-mono ml-1.5">
-                          {formatBRL(basePrice)}
+                      <span className="text-[10px] text-zinc-400 font-mono uppercase tracking-wider block">
+                        {product.categoryName || product.category?.name || 'Coleção'}
+                      </span>
+                      <h4 className="font-bold text-xs text-zinc-950 line-clamp-2 leading-tight mt-0.5">
+                        {product.name}
+                      </h4>
+
+                      <div className="mt-2 flex items-baseline justify-between">
+                        <div>
+                          <span className="text-xs font-bold text-rose-600 font-mono">
+                            {formatBRL(liveDiscountedPrice)}
+                          </span>
+                          <span className="text-[10px] text-zinc-400 line-through font-mono ml-1.5">
+                            {formatBRL(basePrice)}
+                          </span>
+                        </div>
+                        <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.2 rounded-xs">
+                          {flashDiscount}% OFF
                         </span>
                       </div>
-                      <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.2 rounded-xs">
-                        {flashDiscount}% OFF
-                      </span>
+                    </div>
+
+                    <div className="mt-3 pt-2.5 border-t border-zinc-100 space-y-2">
+                      <label
+                        className={`w-full px-2.5 py-1.5 rounded-xs border text-[11px] font-bold flex items-center justify-between gap-2 cursor-pointer transition-colors select-none ${
+                          isInStoryboard
+                            ? 'bg-emerald-50 border-emerald-400 text-emerald-900'
+                            : 'bg-zinc-50 hover:bg-zinc-100 border-zinc-200 text-zinc-700'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2">
+                          <input
+                            type="checkbox"
+                            checked={isInStoryboard}
+                            onChange={() => handleToggleProductInSmartStoryboard(product)}
+                            className="accent-emerald-600 w-3.5 h-3.5 cursor-pointer"
+                          />
+                          <span>Rodar no Storyboard</span>
+                        </span>
+                        {isInStoryboard && (
+                          <span className="text-[10px] font-mono font-black text-emerald-700">
+                            #{storyboardIndex + 1}
+                          </span>
+                        )}
+                      </label>
+
+                      {isCurrentlyActive ? (
+                        <button
+                          type="button"
+                          onClick={handleClearHighlight}
+                          className="w-full py-2 bg-zinc-900 hover:bg-zinc-800 text-white text-[11px] font-bold uppercase rounded-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                          <span>Pausar Oferta</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => handleHighlightOverride(product.id)}
+                          className="w-full py-2 bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-black uppercase tracking-wider rounded-xs flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
+                        >
+                          <Zap className="w-3.5 h-3.5 fill-white" />
+                          <span>Disparar Agora</span>
+                        </button>
+                      )}
                     </div>
                   </div>
-
-                  <div className="mt-3 pt-2.5 border-t border-zinc-100">
-                    {isCurrentlyActive ? (
-                      <button
-                        type="button"
-                        onClick={handleClearHighlight}
-                        className="w-full py-2 bg-zinc-900 hover:bg-zinc-800 text-white text-[11px] font-bold uppercase rounded-xs flex items-center justify-center gap-1.5 cursor-pointer"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                        <span>Pausar Oferta</span>
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => handleHighlightOverride(product.id)}
-                        className="w-full py-2 bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-black uppercase tracking-wider rounded-xs flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
-                      >
-                        <Zap className="w-3.5 h-3.5 fill-white" />
-                        <span>Disparar Agora</span>
-                      </button>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-        </div>
-      </div>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

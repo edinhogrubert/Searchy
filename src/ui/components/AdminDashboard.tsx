@@ -33,6 +33,7 @@ import {
   Camera,
   Activity,
   ShieldAlert,
+  Upload,
 } from 'lucide-react';
 import { formatBRL } from '../../shared/domain/money.ts';
 import {
@@ -50,6 +51,7 @@ import { EmbeddingAdminPanel } from './EmbeddingAdminPanel.tsx';
 import { UsageEstimatorPanel } from './UsageEstimatorPanel.tsx';
 import { LiveDirectorPanel } from './LiveDirectorPanel.tsx';
 import { PricingAuditPanel } from './PricingAuditPanel.tsx';
+import { BulkPhotoProductImporter } from './BulkPhotoProductImporter.tsx';
 
 interface AdminDashboardProps {
   onClose: () => void;
@@ -97,6 +99,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onClose, onStore
 
   const [settings, setSettings] = useState<StoreSettings | null>(null);
   const [products, setProducts] = useState<any[]>([]);
+  const [showBulkImporter, setShowBulkImporter] = useState(false);
   const [categories, setCategories] = useState<CategoryItem[]>([]);
   const [coupons, setCoupons] = useState<any[]>([]);
   const [orders, setOrders] = useState<any[]>([]);
@@ -1309,13 +1312,28 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onClose, onStore
                 </h2>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setSubView(null)}
-                className="text-xs text-zinc-500 hover:text-zinc-900"
-              >
-                Cancelar
-              </button>
+              <div className="flex items-center gap-3">
+                {!editingProduct.id && canEditCatalog && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSubView(null);
+                      setShowBulkImporter(true);
+                    }}
+                    className="px-3 py-1.5 border border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-800 text-xs font-bold rounded-xs flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>Importar Várias Fotos em Lote</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setSubView(null)}
+                  className="text-xs text-zinc-500 hover:text-zinc-900 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+              </div>
             </div>
 
             <form onSubmit={handleSaveProduct} className="space-y-6">
@@ -2573,14 +2591,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onClose, onStore
                   <span>Exportar CSV</span>
                 </button>
                 {canEditCatalog && (
-                  <button
-                    type="button"
-                    onClick={handleOpenNewProduct}
-                    className="w-full sm:w-auto px-4 py-2 bg-zinc-950 text-white text-xs font-bold rounded-xs flex items-center justify-center gap-1.5 hover:bg-black transition-all cursor-pointer shadow-xs"
-                  >
-                    <Plus className="w-4 h-4" />
-                    <span>Cadastrar Novo Produto</span>
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setShowBulkImporter(true)}
+                      className="px-3.5 py-2 border border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-800 text-xs font-bold rounded-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>Importar Fotos em Lote</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleOpenNewProduct}
+                      className="w-full sm:w-auto px-4 py-2 bg-zinc-950 text-white text-xs font-bold rounded-xs flex items-center justify-center gap-1.5 hover:bg-black transition-all cursor-pointer shadow-xs"
+                    >
+                      <Plus className="w-4 h-4" />
+                      <span>Cadastrar Novo Produto</span>
+                    </button>
+                  </>
                 )}
               </div>
             </div>
@@ -3670,6 +3698,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onClose, onStore
           }
           setMediaPickerTarget(null);
         }}
+      />
+
+      <BulkPhotoProductImporter
+        isOpen={showBulkImporter}
+        onClose={() => setShowBulkImporter(false)}
+        categories={categories.map((c) => ({ id: c.id, name: c.name }))}
+        existingTestBatchCount={
+          products.filter((p) => String(p.careInstructions || '').includes('[LOTE-TESTE-LIVE]'))
+            .length
+        }
+        authFetch={authFetch}
+        showNotification={showNotification}
+        onImportCompleted={async () => {
+          await loadAllData();
+          onStoreUpdated?.();
+        }}
+        onGoToLive={() => setActiveTab('live')}
       />
     </div>
   );

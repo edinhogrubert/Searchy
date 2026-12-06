@@ -52,6 +52,10 @@ import {
   resolveSceneForElapsedSeconds,
 } from '../../shared/domain/liveStoryboard.ts';
 import {
+  VOICE_HARD_MAX_LISTENERS,
+  liveVoiceSignaling,
+} from '../services/liveVoiceSignaling.service.ts';
+import {
   normalizePricingProtection,
   PricingProtectionConfig,
 } from '../../shared/domain/pricingAudit.ts';
@@ -2605,6 +2609,247 @@ apiRouter.post(
   })
 );
 
+const BULK_TEST_MARKER = '[LOTE-TESTE-LIVE]';
+
+const bulkImportItemSchema = z.object({
+  name: z.string().trim().min(2).max(120),
+  categoryId: z.string().trim().min(1).max(80).optional(),
+  imageUrl: z.string().trim().min(1).max(600),
+  description: z.string().trim().max(500).optional().default(''),
+  fabricDetails: z.string().trim().max(240).optional().default('Tecido premium • Lote catálogo'),
+  colorName: z.string().trim().min(1).max(40).optional().default('Natural'),
+  colorHex: z
+    .string()
+    .trim()
+    .regex(/^#[0-9a-fA-F]{6}$/)
+    .optional()
+    .default('#27272A'),
+  priceCents: z.coerce.number().int().min(100).max(50000000),
+  promoPriceCents: z.coerce.number().int().min(100).max(50000000).nullable().optional(),
+  costPriceCents: z.coerce.number().int().min(0).max(50000000).nullable().optional(),
+  sizes: z.array(z.string().trim().min(1).max(12)).min(1).max(6).optional().default(['P', 'M', 'G']),
+  stockPerSize: z.coerce.number().int().min(0).max(9999).optional().default(12),
+  isTestBatch: z.boolean().optional().default(true),
+});
+
+const bulkImportBodySchema = z.object({
+  items: z.array(bulkImportItemSchema).min(1).max(25),
+});
+
+apiRouter.post(
+  '/admin/products/bulk-import',
+  requireRole('OWNER', 'EDITOR'),
+  asyncHandler(async (req, res) => {
+    const parsed = bulkImportBodySchema.parse(req.body);
+    const now = new Date();
+
+    const createdProducts = await db.transaction(async (tx) => {
+      const allCategories = await tx.select().from(schema.categories);
+      const validCatIds = new Set(allCategories.map((c) => c.id));
+      const fallbackCatId = allCategories[0]?.id || 'cat-1';
+
+      const created: Array<{ id: string; name: string; slug: string; imageUrl: string }> = [];
+
+      for (const item of parsed.items) {
+        if (!isSafeImageUrl(item.imageUrl)) {
+          throw AppError.validation(`URL de imagem inválida para "${item.name}".`);
+        }
+
+        const productId = `prod-${crypto.randomUUID().slice(0, 8)}`;
+        const uniqueSuffix = crypto.randomUUID().slice(0, 4);
+        const generatedSlug = `${toSlug(item.name).slice(0, 60)}-${uniqueSuffix}`;
+        const targetCatId =
+          item.categoryId && validCatIds.has(item.categoryId)
+            ? item.categoryId
+            : fallbackCatId;
+
+        const safePromo =
+          item.promoPriceCents && item.promoPriceCents < item.priceCents
+            ? item.promoPriceCents
+            : null;
+
+        const careNote = item.isTestBatch
+          ? `${BULK_TEST_MARKER} Lavagem delicada à mão.`
+          : 'Lavagem delicada à mão.';
+
+        const [inserted] = await tx
+          .insert(schema.products)
+          .values({
+            id: productId,
+            categoryId: targetCatId,
+            name: item.name,
+            slug: generatedSlug,
+            description:
+              item.description ||
+              `${item.name} — peça preparada para apresentação em Live Commerce Searchy.`,
+            fabricDetails: item.fabricDetails,
+            careInstructions: careNote,
+            isActive: true,
+            createdAt: now,
+            updatedAt: now,
+          })
+          .returning();
+
+        await tx.insert(schema.productImages).values({
+          id: `img-${crypto.randomUUID().slice(0, 8)}`,
+          productId,
+          variantId: null,
+          url: item.imageUrl,
+          altText: inserted.name,
+          position: 1,
+          isCover: true,
+          isModelPhoto: true,
+        });
+
+        for (const sz of item.sizes) {
+          const variantId = `var-${crypto.randomUUID().slice(0, 8)}`;
+          const sku = `LIVE-${generatedSlug.slice(0, 5).toUpperCase()}-${sz.toUpperCase()}-${crypto
+            .randomUUID()
+            .slice(0, 4)
+            .toUpperCase()}`;
+
+          await tx.insert(schema.productVariants).values({
+            id: variantId,
+            productId,
+            sku,
+            colorName: item.colorName,
+            colorHex: item.colorHex,
+            size: sz,
+            priceCents: item.priceCents,
+            promoPriceCents: safePromo,
+            costPriceCents: item.costPriceCents ?? null,
+            minSalePriceCents: null,
+            barcode: `789${Math.floor(1000000000 + Math.random() * 9000000000)}`,
+            weightGrams: 350,
+            heightCm: 5,
+            widthCm: 25,
+            depthCm: 35,
+            isActive: true,
+            createdAt: now,
+          });
+
+          await tx.insert(schema.inventory).values({
+            id: `inv-${variantId}`,
+            variantId,
+            totalQuantity: item.stockPerSize,
+            reservedQuantity: 0,
+            updatedAt: now,
+          });
+        }
+
+        created.push({
+          id: inserted.id,
+          name: inserted.name,
+          slug: inserted.slug,
+          imageUrl: item.imageUrl,
+        });
+      }
+
+      await recordAuditEntry(
+        tx,
+        req.authUser!.id,
+        'PRODUCTS_BULK_IMPORTED',
+        'Product',
+        `batch-${Date.now()}`,
+        null,
+        { count: created.length },
+        req.ip
+      );
+
+      return created;
+    });
+
+    return sendSuccess(res, { count: createdProducts.length, products: createdProducts }, 201);
+  })
+);
+
+apiRouter.delete(
+  '/admin/products/bulk-cleanup-demo',
+  requireRole('OWNER', 'EDITOR'),
+  asyncHandler(async (req, res) => {
+    const result = await db.transaction(async (tx) => {
+      const allProds = await tx
+        .select({ id: schema.products.id, careInstructions: schema.products.careInstructions })
+        .from(schema.products);
+
+      const testProductIds = allProds
+        .filter((p) => (p.careInstructions || '').includes(BULK_TEST_MARKER))
+        .map((p) => p.id);
+
+      if (testProductIds.length === 0) {
+        return { deletedCount: 0, skippedWithOrdersCount: 0 };
+      }
+
+      const testVariants = await tx
+        .select({ id: schema.productVariants.id, productId: schema.productVariants.productId })
+        .from(schema.productVariants)
+        .where(inArray(schema.productVariants.productId, testProductIds));
+
+      const testVariantIds = testVariants.map((v) => v.id);
+      const referencedProductIds = new Set<string>();
+
+      if (testVariantIds.length > 0) {
+        const usedOrderItems = await tx
+          .select({ variantId: schema.orderItems.variantId })
+          .from(schema.orderItems)
+          .where(inArray(schema.orderItems.variantId, testVariantIds));
+
+        const usedVariantSet = new Set(usedOrderItems.map((oi) => oi.variantId));
+        for (const v of testVariants) {
+          if (usedVariantSet.has(v.id)) {
+            referencedProductIds.add(v.productId);
+          }
+        }
+      }
+
+      const deletableProductIds = testProductIds.filter((id) => !referencedProductIds.has(id));
+      if (deletableProductIds.length > 0) {
+        const deletableVariantIds = testVariants
+          .filter((v) => deletableProductIds.includes(v.productId))
+          .map((v) => v.id);
+
+        if (deletableVariantIds.length > 0) {
+          await tx
+            .delete(schema.inventory)
+            .where(inArray(schema.inventory.variantId, deletableVariantIds));
+          await tx
+            .delete(schema.productVariants)
+            .where(inArray(schema.productVariants.id, deletableVariantIds));
+        }
+
+        await tx
+          .delete(schema.productImages)
+          .where(inArray(schema.productImages.productId, deletableProductIds));
+
+        await tx
+          .delete(schema.products)
+          .where(inArray(schema.products.id, deletableProductIds));
+      }
+
+      await recordAuditEntry(
+        tx,
+        req.authUser!.id,
+        'PRODUCTS_BULK_DEMO_CLEANED',
+        'Product',
+        'bulk-cleanup-demo',
+        null,
+        {
+          deletedCount: deletableProductIds.length,
+          skippedWithOrdersCount: referencedProductIds.size,
+        },
+        req.ip
+      );
+
+      return {
+        deletedCount: deletableProductIds.length,
+        skippedWithOrdersCount: referencedProductIds.size,
+      };
+    });
+
+    return sendSuccess(res, result);
+  })
+);
+
 apiRouter.put(
   '/admin/products/:id',
   requireRole('OWNER', 'EDITOR'),
@@ -3898,6 +4143,10 @@ async function getEnrichedLiveSession() {
       if (matched.pinnedMessage) {
         effectivePinnedMessage = matched.pinnedMessage;
       }
+    } else {
+      effectiveSceneId = null;
+      effectiveProductId = null;
+      effectiveVariantId = null;
     }
   } else if (effectiveSceneId && rawStoryboard.length > 0) {
     const selectedScene = rawStoryboard.find((s) => s.id === effectiveSceneId);
@@ -3972,6 +4221,7 @@ async function getEnrichedLiveSession() {
     serverElapsedSeconds,
     youtubeVideoId: extractYoutubeId(session.youtubeUrl || session.youtubeVideoId),
     activeProduct,
+    voiceNarration: liveVoiceSignaling.getPublicState(),
     chatMessages: chatRows.reverse(),
   };
 }
@@ -3993,6 +4243,10 @@ async function broadcastLiveUpdate() {
     }
   }
 }
+
+liveVoiceSignaling.setOnStateChange(() => {
+  broadcastLiveUpdate().catch(() => {});
+});
 
 // Sincronizador automático do Relógio Central para Estreias Programadas (SERVER_PREMIERE_AUTO)
 setInterval(async () => {
@@ -4120,6 +4374,231 @@ apiRouter.get(
   })
 );
 
+// =========================================================================
+// NARRAÇÃO AO VIVO WEBRTC P2P (SOMENTE VOZ · UNILATERAL: HOST FALA, CLIENTE ESCUTA)
+// =========================================================================
+
+const voiceStartSchema = z.object({
+  hostName: z.string().trim().max(60).optional(),
+  maxListeners: z.coerce.number().int().min(1).max(VOICE_HARD_MAX_LISTENERS).optional(),
+  anchorVideoSeconds: z.coerce.number().min(0).max(86400).optional(),
+  isVideoPlaying: z.boolean().optional(),
+});
+
+const voiceSyncSchema = z.object({
+  hostId: z.string().trim().min(1).max(80).optional(),
+  isMuted: z.boolean().optional(),
+  isSpeaking: z.boolean().optional(),
+  maxListeners: z.coerce.number().int().min(1).max(VOICE_HARD_MAX_LISTENERS).optional(),
+  anchorVideoSeconds: z.coerce.number().min(0).max(86400).optional(),
+  isVideoPlaying: z.boolean().optional(),
+});
+
+const voiceHostSignalSchema = z.object({
+  hostId: z.string().trim().min(1).max(80),
+  targetListenerId: z.string().trim().min(1).max(80),
+  signalType: z.enum(['offer', 'ice']),
+  sdp: z.string().max(24000).optional(),
+  candidate: z
+    .object({
+      candidate: z.string().max(2048),
+      sdpMid: z.string().max(100).nullable().optional(),
+      sdpMLineIndex: z.number().int().min(0).max(64).nullable().optional(),
+      usernameFragment: z.string().max(128).nullable().optional(),
+    })
+    .optional(),
+});
+
+const voiceListenerJoinSchema = z.object({
+  displayName: z.string().trim().max(40).optional(),
+});
+
+const voiceListenerSignalSchema = z.object({
+  listenerId: z.string().trim().min(1).max(80),
+  listenerToken: z.string().trim().min(16).max(128),
+  signalType: z.enum(['answer', 'ice']),
+  sdp: z.string().max(24000).optional(),
+  candidate: z
+    .object({
+      candidate: z.string().max(2048),
+      sdpMid: z.string().max(100).nullable().optional(),
+      sdpMLineIndex: z.number().int().min(0).max(64).nullable().optional(),
+      usernameFragment: z.string().max(128).nullable().optional(),
+    })
+    .optional(),
+});
+
+const voiceListenerLeaveSchema = z.object({
+  listenerId: z.string().trim().min(1).max(80),
+  listenerToken: z.string().trim().min(16).max(128),
+});
+
+apiRouter.get(
+  '/live/voice/state',
+  asyncHandler(async (_req, res) => {
+    return sendSuccess(res, {
+      state: liveVoiceSignaling.getPublicState(),
+      iceServers: liveVoiceSignaling.getIceServers(),
+    });
+  })
+);
+
+apiRouter.post(
+  '/admin/live/voice/start',
+  requireRole('OWNER', 'EDITOR', 'OPERATOR'),
+  asyncHandler(async (req, res) => {
+    const parsed = voiceStartSchema.parse(req.body || {});
+    const started = liveVoiceSignaling.startHostSession({
+      hostUserId: req.authUser!.id,
+      hostName: parsed.hostName || req.authUser!.name || 'Apresentador Searchy',
+      maxListeners: parsed.maxListeners,
+      anchorVideoSeconds: parsed.anchorVideoSeconds,
+      isVideoPlaying: parsed.isVideoPlaying,
+    });
+    return sendSuccess(res, started, 201);
+  })
+);
+
+apiRouter.post(
+  '/admin/live/voice/sync',
+  requireRole('OWNER', 'EDITOR', 'OPERATOR'),
+  asyncHandler(async (req, res) => {
+    const parsed = voiceSyncSchema.parse(req.body || {});
+    const state = liveVoiceSignaling.updateHostSession(parsed);
+    if (!state) {
+      return sendError(res, new AppError('NOT_FOUND', 'Nenhuma narração ativa para sincronizar.', 404));
+    }
+    return sendSuccess(res, state);
+  })
+);
+
+apiRouter.post(
+  '/admin/live/voice/signal',
+  requireRole('OWNER', 'EDITOR', 'OPERATOR'),
+  asyncHandler(async (req, res) => {
+    const parsed = voiceHostSignalSchema.parse(req.body || {});
+    const delivered = liveVoiceSignaling.relayFromHost(parsed);
+    if (!delivered) {
+      return sendError(res, new AppError('NOT_FOUND', 'Ouvinte ou sessão não encontrada.', 404));
+    }
+    return sendSuccess(res, { delivered: true });
+  })
+);
+
+apiRouter.post(
+  '/admin/live/voice/stop',
+  requireRole('OWNER', 'EDITOR', 'OPERATOR'),
+  asyncHandler(async (req, res) => {
+    const hostId = typeof req.body?.hostId === 'string' ? req.body.hostId.slice(0, 80) : undefined;
+    const state = liveVoiceSignaling.stopHostSession(hostId);
+    return sendSuccess(res, state);
+  })
+);
+
+apiRouter.get(
+  '/admin/live/voice/host-stream',
+  asyncHandler(async (req, res) => {
+    const hostId = typeof req.query.hostId === 'string' ? req.query.hostId : '';
+    const ticket = typeof req.query.ticket === 'string' ? req.query.ticket : '';
+    if (!hostId || !ticket) {
+      return sendError(res, AppError.unauthorized('Ticket de sinalização do apresentador ausente.'));
+    }
+
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    const attached = liveVoiceSignaling.attachHostStream(hostId, ticket, res);
+    if (!attached) {
+      res.write(`event: voice-error\ndata: ${JSON.stringify({ code: 'INVALID_HOST_TICKET' })}\n\n`);
+      res.end();
+      return;
+    }
+
+    const heartbeat = setInterval(() => {
+      try {
+        res.write(`: keepalive ${Date.now()}\n\n`);
+      } catch {
+        clearInterval(heartbeat);
+      }
+    }, 20000);
+
+    req.on('close', () => {
+      clearInterval(heartbeat);
+      liveVoiceSignaling.detachHostStream(hostId, res);
+    });
+  })
+);
+
+apiRouter.post(
+  '/live/voice/join',
+  asyncHandler(async (req, res) => {
+    const parsed = voiceListenerJoinSchema.parse(req.body || {});
+    const result = liveVoiceSignaling.joinListener(parsed.displayName);
+    return sendSuccess(res, result);
+  })
+);
+
+apiRouter.get(
+  '/live/voice/listener-stream',
+  asyncHandler(async (req, res) => {
+    const listenerId = typeof req.query.listenerId === 'string' ? req.query.listenerId : '';
+    const token = typeof req.query.token === 'string' ? req.query.token : '';
+    if (!listenerId || !token) {
+      return sendError(res, AppError.unauthorized('Credenciais do ouvinte ausentes.'));
+    }
+
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    const attached = liveVoiceSignaling.attachListenerStream(listenerId, token, res);
+    if (!attached) {
+      res.write(`event: voice-ended\ndata: ${JSON.stringify({ reason: 'INVALID_OR_ENDED' })}\n\n`);
+      res.end();
+      return;
+    }
+
+    const heartbeat = setInterval(() => {
+      try {
+        res.write(`: keepalive ${Date.now()}\n\n`);
+      } catch {
+        clearInterval(heartbeat);
+      }
+    }, 20000);
+
+    req.on('close', () => {
+      clearInterval(heartbeat);
+      liveVoiceSignaling.removeListener(listenerId, token);
+    });
+  })
+);
+
+apiRouter.post(
+  '/live/voice/signal',
+  asyncHandler(async (req, res) => {
+    const parsed = voiceListenerSignalSchema.parse(req.body || {});
+    const delivered = liveVoiceSignaling.relayFromListener(parsed);
+    if (!delivered) {
+      return sendError(res, new AppError('NOT_FOUND', 'Sessão de voz encerrada ou token inválido.', 404));
+    }
+    return sendSuccess(res, { delivered: true });
+  })
+);
+
+apiRouter.post(
+  '/live/voice/leave',
+  asyncHandler(async (req, res) => {
+    const parsed = voiceListenerLeaveSchema.parse(req.body || {});
+    liveVoiceSignaling.removeListener(parsed.listenerId, parsed.listenerToken);
+    return sendSuccess(res, { left: true });
+  })
+);
+
 const chatMsgSchema = z.object({
   userName: z.string().trim().max(60).optional(),
   message: z.string().trim().min(1, 'Mensagem não pode ser vazia.').max(300),
@@ -4235,6 +4714,8 @@ const storyboardSceneSchema = z.object({
   discountPercent: z.coerce.number().min(0).max(90),
   customLivePriceCents: z.coerce.number().int().positive().nullable().optional(),
   startSeconds: z.coerce.number().int().min(0).max(86400),
+  endSeconds: z.coerce.number().int().min(1).max(86400).nullable().optional(),
+  cycleNumber: z.coerce.number().int().min(1).max(200).optional(),
   pinnedMessage: z.string().trim().max(300).optional(),
   hostNote: z.string().trim().max(300).optional(),
 });
@@ -4253,7 +4734,7 @@ apiRouter.put(
       playbackMode: z
         .enum(['LIVE_MANUAL', 'VIDEO_TIME_AUTO', 'SERVER_PREMIERE_AUTO'])
         .optional(),
-      storyboard: z.array(storyboardSceneSchema).max(60).optional(),
+      storyboard: z.array(storyboardSceneSchema).max(180).optional(),
       quickReplies: z.array(quickReplySchema).max(20).optional(),
     });
     const parsed = schemaBody.parse(req.body);
