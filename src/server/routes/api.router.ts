@@ -43,6 +43,29 @@ import {
   runConsumptionBenchmark,
 } from '../services/usageEstimator.service.ts';
 import { FREE_TIER_DEFAULT_EMBEDDING_CONFIG } from '../../shared/domain/embeddingConfig.ts';
+import {
+  DEFAULT_LIVE_QUICK_REPLIES,
+  LivePlaybackMode,
+  LiveQuickReply,
+  LiveStoryboardEnrichedScene,
+  LiveStoryboardScene,
+  resolveSceneForElapsedSeconds,
+} from '../../shared/domain/liveStoryboard.ts';
+import {
+  normalizePricingProtection,
+  PricingProtectionConfig,
+} from '../../shared/domain/pricingAudit.ts';
+import {
+  applyPricingAuditAutoFix,
+  executePricingAudit,
+  getPricingProtectionConfig,
+  runPreAuditGuard,
+  updatePricingProtectionConfig,
+} from '../services/pricingAudit.service.ts';
+import {
+  evaluateCheckoutPricingGuardTx,
+  validateCartCouponInGuard,
+} from '../services/pricingGuard.service.ts';
 
 export const apiRouter = Router();
 
@@ -700,8 +723,9 @@ apiRouter.get(
     const variants = variantRows.map((variant) => {
       const inv = invRows.find((i) => i.variantId === variant.id);
       const availableStock = inv ? Math.max(0, inv.totalQuantity - inv.reservedQuantity) : 0;
+      const { costPriceCents: _omitCost, minSalePriceCents: _omitMinSale, ...publicVariant } = variant;
       return {
-        ...variant,
+        ...publicVariant,
         priceFormatted: formatBRL(variant.priceCents),
         promoPriceFormatted: variant.promoPriceCents ? formatBRL(variant.promoPriceCents) : null,
         availableStock,
@@ -868,6 +892,16 @@ apiRouter.post(
 const couponValidateSchema = z.object({
   code: z.string().trim().min(1, 'Código de cupom obrigatório.'),
   subtotalCents: z.coerce.number().min(0).optional().default(0),
+  items: z
+    .array(
+      z.object({
+        variantId: z.string().trim().min(1),
+        quantity: z.coerce.number().int().positive(),
+        fromLive: z.boolean().optional(),
+        liveSceneId: z.string().nullable().optional(),
+      })
+    )
+    .optional(),
 });
 
 apiRouter.post(
@@ -896,26 +930,60 @@ apiRouter.post(
       return sendError(res, new AppError('INVALID_COUPON', 'Cupom expirado ou esgotado.', 422));
     }
 
-    const numericSubtotal = Math.max(0, parsed.subtotalCents);
-    if (coupon.minOrderCents > numericSubtotal) {
+    let guardItems:
+      | {
+          variant: typeof schema.productVariants.$inferSelect;
+          quantity: number;
+          fromLive?: boolean;
+          liveSceneId?: string | null;
+        }[]
+      | undefined;
+
+    if (parsed.items && parsed.items.length > 0) {
+      const varIds = Array.from(new Set(parsed.items.map((i) => i.variantId)));
+      const varRows = await db
+        .select()
+        .from(schema.productVariants)
+        .where(inArray(schema.productVariants.id, varIds));
+      const varMap = new Map(varRows.map((v) => [v.id, v]));
+      guardItems = parsed.items
+        .map((it) => {
+          const v = varMap.get(it.variantId);
+          if (!v) return null;
+          return {
+            variant: v,
+            quantity: it.quantity,
+            fromLive: Boolean(it.fromLive),
+            liveSceneId: it.liveSceneId ?? null,
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => Boolean(x));
+    }
+
+    const allocation = await validateCartCouponInGuard({
+      conn: db,
+      coupon: {
+        code: coupon.code,
+        discountType: coupon.discountType,
+        discountValue: coupon.discountValue,
+        minOrderCents: coupon.minOrderCents,
+        maxDiscountCents: coupon.maxDiscountCents,
+        allowWithPromo: Boolean(coupon.allowWithPromo),
+        allowInLive: Boolean(coupon.allowInLive),
+      },
+      items: guardItems,
+      fallbackSubtotalCents: Math.max(0, parsed.subtotalCents),
+    });
+
+    if (!allocation.valid) {
       return sendError(
         res,
         new AppError(
           'INVALID_COUPON',
-          `Este cupom exige pedido mínimo de ${formatBRL(coupon.minOrderCents)}.`,
+          allocation.rejectedReason || 'Cupom não elegível para este carrinho.',
           422
         )
       );
-    }
-
-    let discountCents = 0;
-    if (coupon.discountType === 'PERCENT') {
-      discountCents = Math.round((numericSubtotal * coupon.discountValue) / 100);
-      if (coupon.maxDiscountCents) {
-        discountCents = Math.min(discountCents, coupon.maxDiscountCents);
-      }
-    } else {
-      discountCents = Math.min(numericSubtotal, coupon.discountValue);
     }
 
     return sendSuccess(res, {
@@ -923,8 +991,14 @@ apiRouter.post(
       code: coupon.code,
       discountType: coupon.discountType,
       discountValue: coupon.discountValue,
-      discountCents,
-      discountFormatted: formatBRL(discountCents),
+      discountCents: allocation.discountCents,
+      discountFormatted: formatBRL(allocation.discountCents),
+      allowWithPromo: Boolean(coupon.allowWithPromo),
+      allowInLive: Boolean(coupon.allowInLive),
+      cappedByCostGuard: allocation.cappedByCostGuard,
+      excludedPromoItemsCount: allocation.excludedPromoItemsCount,
+      excludedLiveItemsCount: allocation.excludedLiveItemsCount,
+      warningMessage: allocation.warningMessage || null,
     });
   })
 );
@@ -953,6 +1027,8 @@ apiRouter.get(
         discountValue: c.discountValue,
         minOrderCents: c.minOrderCents,
         minOrderFormatted: formatBRL(c.minOrderCents),
+        allowWithPromo: Boolean(c.allowWithPromo),
+        allowInLive: Boolean(c.allowInLive),
         expiresAt: c.expiresAt,
       }));
 
@@ -1039,6 +1115,8 @@ const checkoutOrderSchema = z.object({
       z.object({
         variantId: z.string().min(1),
         quantity: z.number().int().positive(),
+        fromLive: z.boolean().optional(),
+        liveSceneId: z.string().nullable().optional(),
       })
     )
     .min(1, 'O carrinho não pode estar vazio.'),
@@ -1102,16 +1180,12 @@ apiRouter.post(
 
       await releaseExpiredReservationsTx(tx);
 
-      let subtotalCents = 0;
-      const processedItems: {
-        variantId: string;
+      const loadedGuardItems: {
+        variant: typeof schema.productVariants.$inferSelect;
         productName: string;
-        variantSku: string;
-        colorName: string;
-        size: string;
-        unitPriceCents: number;
         quantity: number;
-        totalCents: number;
+        fromLive?: boolean;
+        liveSceneId?: string | null;
       }[] = [];
 
       const activeReservationsForRequest =
@@ -1204,25 +1278,24 @@ apiRouter.post(
           });
         }
 
-        const unitPriceCents = variant.promoPriceCents || variant.priceCents;
-        const itemTotalCents = unitPriceCents * item.quantity;
-        subtotalCents += itemTotalCents;
-
-        processedItems.push({
-          variantId: variant.id,
+        loadedGuardItems.push({
+          variant,
           productName: product.name,
-          variantSku: variant.sku,
-          colorName: variant.colorName,
-          size: variant.size,
-          unitPriceCents,
           quantity: item.quantity,
-          totalCents: itemTotalCents,
+          fromLive: Boolean(item.fromLive),
+          liveSceneId: item.liveSceneId ?? null,
         });
       }
 
-      // Cupom com validação atômica de limite
-      let discountCents = 0;
-      let appliedCouponId: string | null = null;
+      const [settingsRow] = await tx
+        .select()
+        .from(schema.storeSettings)
+        .where(eq(schema.storeSettings.id, 'settings-main'))
+        .limit(1);
+
+      const activePricingConfig = normalizePricingProtection(settingsRow?.config?.pricingProtection);
+
+      let eligibleCoupon: typeof schema.coupons.$inferSelect | null = null;
       if (parsed.couponCode && parsed.couponCode.trim()) {
         const normalizedCode = parsed.couponCode.trim().toUpperCase();
         const [coupon] = await tx
@@ -1231,36 +1304,35 @@ apiRouter.post(
           .where(and(eq(schema.coupons.code, normalizedCode), eq(schema.coupons.isActive, true)))
           .limit(1);
 
-        const now = new Date();
+        const nowCheck = new Date();
         const couponValidTime =
           coupon &&
-          (!coupon.startsAt || coupon.startsAt <= now) &&
-          (!coupon.expiresAt || coupon.expiresAt >= now) &&
+          (!coupon.startsAt || coupon.startsAt <= nowCheck) &&
+          (!coupon.expiresAt || coupon.expiresAt >= nowCheck) &&
           (coupon.totalUsageLimit === null || coupon.usageCount < coupon.totalUsageLimit);
 
-        if (coupon && couponValidTime && subtotalCents >= coupon.minOrderCents) {
-          appliedCouponId = coupon.id;
-          if (coupon.discountType === 'PERCENT') {
-            discountCents = Math.round((subtotalCents * coupon.discountValue) / 100);
-            if (coupon.maxDiscountCents) {
-              discountCents = Math.min(discountCents, coupon.maxDiscountCents);
-            }
-          } else {
-            discountCents = Math.min(subtotalCents, coupon.discountValue);
-          }
-
-          await tx
-            .update(schema.coupons)
-            .set({ usageCount: sql`${schema.coupons.usageCount} + 1` })
-            .where(eq(schema.coupons.id, coupon.id));
+        if (coupon && couponValidTime) {
+          eligibleCoupon = coupon;
         }
       }
 
-      const [settingsRow] = await tx
-        .select()
-        .from(schema.storeSettings)
-        .where(eq(schema.storeSettings.id, 'settings-main'))
-        .limit(1);
+      const pricingGuard = await evaluateCheckoutPricingGuardTx({
+        tx,
+        items: loadedGuardItems,
+        coupon: eligibleCoupon,
+        config: activePricingConfig,
+      });
+
+      const subtotalCents = pricingGuard.subtotalCents;
+      const discountCents = pricingGuard.discountCents;
+      const appliedCouponId = pricingGuard.appliedCouponId;
+
+      if (appliedCouponId) {
+        await tx
+          .update(schema.coupons)
+          .set({ usageCount: sql`${schema.coupons.usageCount} + 1` })
+          .where(eq(schema.coupons.id, appliedCouponId));
+      }
 
       const freeThreshold = settingsRow?.config?.freeShippingThresholdCents || 29900;
       const cleanZip = parsed.shippingAddress.zipCode.replace(/\D/g, '');
@@ -1284,6 +1356,7 @@ apiRouter.post(
                 : 2890;
 
       const totalCents = Math.max(0, subtotalCents - discountCents + shippingCents);
+      const pricingSnapshot = pricingGuard.buildOrderSnapshot(shippingCents);
       const now = new Date();
       const actorUserId = req.authUser ? req.authUser.id : null;
       const guestEmail =
@@ -1305,12 +1378,13 @@ apiRouter.post(
         couponId: appliedCouponId,
         shippingService: parsed.shippingService,
         shippingAddress: parsed.shippingAddress,
+        pricingSnapshot,
         idempotencyKey: parsed.idempotencyKey || null,
         createdAt: now,
         updatedAt: now,
       });
 
-      for (const it of processedItems) {
+      for (const it of pricingGuard.resolvedItems) {
         await tx.insert(schema.orderItems).values({
           id: crypto.randomUUID(),
           orderId,
@@ -1980,8 +2054,11 @@ apiRouter.get(
       return sendSuccess(res, null);
     }
 
+    const { embeddingSettings: _omitEmb, pricingProtection: _omitPp, ...publicStoreConfig } =
+      row.config;
+
     return sendSuccess(res, {
-      ...row.config,
+      ...publicStoreConfig,
       embeddingFeatures: {
         enabled: embCfg.enabled,
         semanticSearchEnabled: embCfg.enabled && embCfg.semanticSearchEnabled,
@@ -2048,6 +2125,7 @@ apiRouter.put(
             }))
           : current.heroBanners,
         embeddingSettings: current.embeddingSettings,
+        pricingProtection: current.pricingProtection,
       };
 
       await tx
@@ -2461,6 +2539,16 @@ apiRouter.post(
           size: v.size || 'M',
           priceCents: Math.max(0, Number(v.priceCents) || 24900),
           promoPriceCents: v.promoPriceCents ? Math.max(0, Number(v.promoPriceCents)) : null,
+          costPriceCents:
+            v.costPriceCents !== undefined && v.costPriceCents !== null && v.costPriceCents !== ''
+              ? Math.max(0, Number(v.costPriceCents))
+              : null,
+          minSalePriceCents:
+            v.minSalePriceCents !== undefined &&
+            v.minSalePriceCents !== null &&
+            v.minSalePriceCents !== ''
+              ? Math.max(0, Number(v.minSalePriceCents))
+              : null,
           barcode: v.barcode || `789${Math.floor(1000000000 + Math.random() * 9000000000)}`,
           weightGrams: Number(v.weightGrams) || 350,
           heightCm: 5,
@@ -2493,21 +2581,27 @@ apiRouter.post(
         req.ip
       );
 
-      return inserted;
+      const preAudit = await runPreAuditGuard(tx, { filterProductId: productId });
+
+      return { inserted, preAudit: preAudit.report };
     });
 
     void getEmbeddingConfig()
       .then((cfg) => {
         if (cfg.enabled && cfg.autoIndexOnSave) {
-          return indexProductEmbedding(newProduct.id, { configOverride: cfg });
+          return indexProductEmbedding(newProduct.inserted.id, { configOverride: cfg });
         }
         return null;
       })
       .catch((err) => {
-        console.error('[EMBEDDING AUTO-INDEX CREATE]', newProduct.id, err);
+        console.error('[EMBEDDING AUTO-INDEX CREATE]', newProduct.inserted.id, err);
       });
 
-    return sendSuccess(res, newProduct, 201);
+    return sendSuccess(
+      res,
+      { ...newProduct.inserted, preAudit: newProduct.preAudit },
+      201
+    );
   })
 );
 
@@ -2600,6 +2694,18 @@ apiRouter.put(
                       ? Number(v.promoPriceCents)
                       : null
                     : undefined,
+                costPriceCents:
+                  v.costPriceCents !== undefined
+                    ? v.costPriceCents !== null && v.costPriceCents !== ''
+                      ? Math.max(0, Number(v.costPriceCents))
+                      : null
+                    : undefined,
+                minSalePriceCents:
+                  v.minSalePriceCents !== undefined
+                    ? v.minSalePriceCents !== null && v.minSalePriceCents !== ''
+                      ? Math.max(0, Number(v.minSalePriceCents))
+                      : null
+                    : undefined,
                 isActive: v.isActive !== undefined ? Boolean(v.isActive) : undefined,
               })
               .where(eq(schema.productVariants.id, v.id));
@@ -2653,6 +2759,16 @@ apiRouter.put(
               size: v.size || 'M',
               priceCents: Number(v.priceCents) || 24900,
               promoPriceCents: v.promoPriceCents ? Number(v.promoPriceCents) : null,
+              costPriceCents:
+                v.costPriceCents !== undefined && v.costPriceCents !== null && v.costPriceCents !== ''
+                  ? Math.max(0, Number(v.costPriceCents))
+                  : null,
+              minSalePriceCents:
+                v.minSalePriceCents !== undefined &&
+                v.minSalePriceCents !== null &&
+                v.minSalePriceCents !== ''
+                  ? Math.max(0, Number(v.minSalePriceCents))
+                  : null,
               barcode: `789${Math.floor(1000000000 + Math.random() * 9000000000)}`,
               weightGrams: 350,
               heightCm: 5,
@@ -2696,21 +2812,23 @@ apiRouter.put(
         req.ip
       );
 
-      return saved;
+      const preAudit = await runPreAuditGuard(tx, { filterProductId: id });
+
+      return { saved, preAudit: preAudit.report };
     });
 
     void getEmbeddingConfig()
       .then((cfg) => {
         if (cfg.enabled && cfg.autoIndexOnSave) {
-          return indexProductEmbedding(updatedProduct.id, { configOverride: cfg });
+          return indexProductEmbedding(updatedProduct.saved.id, { configOverride: cfg });
         }
         return null;
       })
       .catch((err) => {
-        console.error('[EMBEDDING AUTO-INDEX UPDATE]', updatedProduct.id, err);
+        console.error('[EMBEDDING AUTO-INDEX UPDATE]', updatedProduct.saved.id, err);
       });
 
-    return sendSuccess(res, updatedProduct);
+    return sendSuccess(res, { ...updatedProduct.saved, preAudit: updatedProduct.preAudit });
   })
 );
 
@@ -3135,6 +3253,8 @@ apiRouter.post(
       discountValue,
       minOrderCents = 0,
       maxDiscountCents,
+      allowWithPromo = false,
+      allowInLive = false,
       isActive = true,
     } = req.body;
 
@@ -3153,36 +3273,48 @@ apiRouter.post(
       return sendError(res, AppError.validation('Já existe um cupom com este código.'));
     }
 
-    const [newCoupon] = await db
-      .insert(schema.coupons)
-      .values({
-        id: `coup-${crypto.randomUUID().slice(0, 8)}`,
-        code: normalized,
-        discountType: discountType === 'FIXED' ? 'FIXED' : 'PERCENT',
-        discountValue: Math.max(1, Number(discountValue) || 10),
-        minOrderCents: Math.max(0, Number(minOrderCents) || 0),
-        maxDiscountCents: maxDiscountCents ? Number(maxDiscountCents) : null,
-        totalUsageLimit: null,
-        usageCount: 0,
-        perUserLimit: 1,
-        startsAt: new Date(),
-        expiresAt: null,
-        isActive: Boolean(isActive),
-        createdAt: new Date(),
-      })
-      .returning();
+    const createdResult = await db.transaction(async (tx) => {
+      const [newCoupon] = await tx
+        .insert(schema.coupons)
+        .values({
+          id: `coup-${crypto.randomUUID().slice(0, 8)}`,
+          code: normalized,
+          discountType: discountType === 'FIXED' ? 'FIXED' : 'PERCENT',
+          discountValue: Math.max(1, Number(discountValue) || 10),
+          minOrderCents: Math.max(0, Number(minOrderCents) || 0),
+          maxDiscountCents: maxDiscountCents ? Number(maxDiscountCents) : null,
+          totalUsageLimit: null,
+          usageCount: 0,
+          perUserLimit: 1,
+          startsAt: new Date(),
+          expiresAt: null,
+          allowWithPromo: Boolean(allowWithPromo),
+          allowInLive: Boolean(allowInLive),
+          isActive: Boolean(isActive),
+          createdAt: new Date(),
+        })
+        .returning();
 
-    await recordAuditEntry(
-      db,
-      req.authUser!.id,
-      'COUPON_CREATED',
-      'Coupon',
-      newCoupon.id,
-      null,
-      newCoupon,
-      req.ip
+      await recordAuditEntry(
+        tx,
+        req.authUser!.id,
+        'COUPON_CREATED',
+        'Coupon',
+        newCoupon.id,
+        null,
+        newCoupon,
+        req.ip
+      );
+
+      const preAudit = await runPreAuditGuard(tx, { filterCouponId: newCoupon.id });
+      return { newCoupon, preAudit: preAudit.report };
+    });
+
+    return sendSuccess(
+      res,
+      { ...createdResult.newCoupon, preAudit: createdResult.preAudit },
+      201
     );
-    return sendSuccess(res, newCoupon, 201);
   })
 );
 
@@ -3191,51 +3323,70 @@ apiRouter.put(
   requireRole('OWNER', 'EDITOR'),
   asyncHandler(async (req, res) => {
     const id = String(req.params.id);
-    const [coupon] = await db
-      .select()
-      .from(schema.coupons)
-      .where(eq(schema.coupons.id, id))
-      .limit(1);
+    const {
+      code,
+      discountType,
+      discountValue,
+      minOrderCents,
+      maxDiscountCents,
+      allowWithPromo,
+      allowInLive,
+      isActive,
+    } = req.body;
 
-    if (!coupon) return sendError(res, AppError.notFound('Cupom', id));
+    const updatedResult = await db.transaction(async (tx) => {
+      const [coupon] = await tx
+        .select()
+        .from(schema.coupons)
+        .where(eq(schema.coupons.id, id))
+        .limit(1);
 
-    const { code, discountType, discountValue, minOrderCents, maxDiscountCents, isActive } = req.body;
-    const [updated] = await db
-      .update(schema.coupons)
-      .set({
-        code: code !== undefined ? String(code).trim().toUpperCase() : coupon.code,
-        discountType:
-          discountType !== undefined
-            ? discountType === 'FIXED'
-              ? 'FIXED'
-              : 'PERCENT'
-            : coupon.discountType,
-        discountValue:
-          discountValue !== undefined ? Math.max(1, Number(discountValue)) : coupon.discountValue,
-        minOrderCents:
-          minOrderCents !== undefined ? Math.max(0, Number(minOrderCents)) : coupon.minOrderCents,
-        maxDiscountCents:
-          maxDiscountCents !== undefined
-            ? maxDiscountCents
-              ? Number(maxDiscountCents)
-              : null
-            : coupon.maxDiscountCents,
-        isActive: isActive !== undefined ? Boolean(isActive) : coupon.isActive,
-      })
-      .where(eq(schema.coupons.id, id))
-      .returning();
+      if (!coupon) throw AppError.notFound('Cupom', id);
 
-    await recordAuditEntry(
-      db,
-      req.authUser!.id,
-      'COUPON_UPDATED',
-      'Coupon',
-      id,
-      coupon,
-      updated,
-      req.ip
-    );
-    return sendSuccess(res, updated);
+      const [updated] = await tx
+        .update(schema.coupons)
+        .set({
+          code: code !== undefined ? String(code).trim().toUpperCase() : coupon.code,
+          discountType:
+            discountType !== undefined
+              ? discountType === 'FIXED'
+                ? 'FIXED'
+                : 'PERCENT'
+              : coupon.discountType,
+          discountValue:
+            discountValue !== undefined ? Math.max(1, Number(discountValue)) : coupon.discountValue,
+          minOrderCents:
+            minOrderCents !== undefined ? Math.max(0, Number(minOrderCents)) : coupon.minOrderCents,
+          maxDiscountCents:
+            maxDiscountCents !== undefined
+              ? maxDiscountCents
+                ? Number(maxDiscountCents)
+                : null
+              : coupon.maxDiscountCents,
+          allowWithPromo:
+            allowWithPromo !== undefined ? Boolean(allowWithPromo) : coupon.allowWithPromo,
+          allowInLive: allowInLive !== undefined ? Boolean(allowInLive) : coupon.allowInLive,
+          isActive: isActive !== undefined ? Boolean(isActive) : coupon.isActive,
+        })
+        .where(eq(schema.coupons.id, id))
+        .returning();
+
+      await recordAuditEntry(
+        tx,
+        req.authUser!.id,
+        'COUPON_UPDATED',
+        'Coupon',
+        id,
+        coupon,
+        updated,
+        req.ip
+      );
+
+      const preAudit = await runPreAuditGuard(tx, { filterCouponId: id });
+      return { updated, preAudit: preAudit.report };
+    });
+
+    return sendSuccess(res, { ...updatedResult.updated, preAudit: updatedResult.preAudit });
   })
 );
 
@@ -3558,7 +3709,7 @@ apiRouter.get(
 const liveSseClients: Response[] = [];
 
 function extractYoutubeId(urlOrId: string): string {
-  if (!urlOrId) return 'dQw4w9WgXcQ';
+  if (!urlOrId) return '5D0i7mtlqLs';
   const clean = urlOrId.trim();
   if (/^[a-zA-Z0-9_-]{11}$/.test(clean)) {
     return clean;
@@ -3577,6 +3728,129 @@ function extractYoutubeId(urlOrId: string): string {
   return clean;
 }
 
+async function enrichLiveCatalogBatch(productIds: string[]) {
+  const uniqueIds = Array.from(new Set(productIds.filter(Boolean)));
+  if (uniqueIds.length === 0) {
+    return new Map<string, any>();
+  }
+
+  const [productRows, variantRows, imageRows, categoryRows] = await Promise.all([
+    db.select().from(schema.products).where(inArray(schema.products.id, uniqueIds)),
+    db
+      .select()
+      .from(schema.productVariants)
+      .where(
+        and(
+          inArray(schema.productVariants.productId, uniqueIds),
+          eq(schema.productVariants.isActive, true)
+        )
+      ),
+    db
+      .select()
+      .from(schema.productImages)
+      .where(inArray(schema.productImages.productId, uniqueIds))
+      .orderBy(schema.productImages.position),
+    db.select().from(schema.categories),
+  ]);
+
+  const variantIds = variantRows.map((v) => v.id);
+  const invRows =
+    variantIds.length > 0
+      ? await db.select().from(schema.inventory).where(inArray(schema.inventory.variantId, variantIds))
+      : [];
+
+  const catMap = new Map(categoryRows.map((c) => [c.id, c]));
+  const resultMap = new Map<string, any>();
+
+  for (const p of productRows) {
+    const variants = variantRows.filter((v) => v.productId === p.id);
+    const images = imageRows.filter((img) => img.productId === p.id);
+    const category = catMap.get(p.categoryId);
+
+    const mappedVariants = variants.map((v) => {
+      const inv = invRows.find((i) => i.variantId === v.id);
+      const availableStock = inv ? inv.totalQuantity - inv.reservedQuantity : 10;
+      return {
+        id: v.id,
+        sku: v.sku,
+        size: v.size,
+        colorName: v.colorName,
+        colorHex: v.colorHex,
+        priceCents: v.priceCents,
+        promoPriceCents: v.promoPriceCents,
+        availableStock: Math.max(0, availableStock),
+        isAvailable: availableStock > 0,
+      };
+    });
+
+    resultMap.set(p.id, {
+      product: p,
+      category,
+      images,
+      variants: mappedVariants,
+    });
+  }
+
+  return resultMap;
+}
+
+function buildLiveProductPayload(
+  entry: any,
+  discountPercent: number,
+  customLivePriceCents?: number | null
+) {
+  if (!entry) return null;
+  const { product, category, images, variants } = entry;
+  const primaryVariant = variants[0];
+  const basePrice = primaryVariant ? primaryVariant.priceCents : 29900;
+  const normalizedDiscount = Math.min(90, Math.max(0, Number(discountPercent) || 0));
+
+  let livePriceCents =
+    normalizedDiscount > 0
+      ? Math.round(basePrice * (1 - normalizedDiscount / 100))
+      : primaryVariant?.promoPriceCents || basePrice;
+
+  if (typeof customLivePriceCents === 'number' && customLivePriceCents > 0) {
+    livePriceCents = customLivePriceCents;
+  }
+
+  const effectiveDiscountPercent =
+    basePrice > 0 && livePriceCents < basePrice
+      ? Math.round(((basePrice - livePriceCents) / basePrice) * 100)
+      : normalizedDiscount;
+
+  return {
+    id: product.id,
+    name: product.name,
+    slug: product.slug,
+    categoryName: category?.name || 'Coleção Searchy',
+    categorySlug: category?.slug || 'moda-feminina',
+    description: product.description,
+    composition: product.careInstructions,
+    fabric: product.fabricDetails,
+    originalPriceCents: basePrice,
+    originalPriceFormatted: formatBRL(basePrice),
+    livePriceCents,
+    livePriceFormatted: formatBRL(livePriceCents),
+    discountPercent: effectiveDiscountPercent,
+    savingsCents: Math.max(0, basePrice - livePriceCents),
+    savingsFormatted: formatBRL(Math.max(0, basePrice - livePriceCents)),
+    primaryImage:
+      images[0]?.url ||
+      '/src/assets/images/product_vestido_linho_1796440652245.jpg',
+    images: images.map((i: any) => i.url),
+    variants: variants.map((v: any) => ({
+      id: v.id,
+      sku: v.sku,
+      size: v.size,
+      colorName: v.colorName,
+      colorHex: v.colorHex,
+      availableStock: v.availableStock,
+      isAvailable: v.isAvailable,
+    })),
+  };
+}
+
 async function getEnrichedLiveSession() {
   const [session] = await db
     .select()
@@ -3588,81 +3862,89 @@ async function getEnrichedLiveSession() {
     return null;
   }
 
-  let activeProduct: any = null;
+  const rawStoryboard: LiveStoryboardScene[] = Array.isArray(session.storyboard)
+    ? [...session.storyboard].sort((a, b) => (a.startSeconds || 0) - (b.startSeconds || 0))
+    : [];
 
-  if (session.activeProductId) {
-    const [p] = await db
-      .select()
-      .from(schema.products)
-      .where(eq(schema.products.id, session.activeProductId))
-      .limit(1);
+  const playbackMode: LivePlaybackMode =
+    session.playbackMode === 'VIDEO_TIME_AUTO' ||
+    session.playbackMode === 'SERVER_PREMIERE_AUTO'
+      ? session.playbackMode
+      : 'LIVE_MANUAL';
 
-    if (p) {
-      const [variants, images, [category]] = await Promise.all([
-        db
-          .select()
-          .from(schema.productVariants)
-          .where(
-            and(eq(schema.productVariants.productId, p.id), eq(schema.productVariants.isActive, true))
-          ),
-        db
-          .select()
-          .from(schema.productImages)
-          .where(eq(schema.productImages.productId, p.id))
-          .orderBy(schema.productImages.position),
-        db.select().from(schema.categories).where(eq(schema.categories.id, p.categoryId)).limit(1),
-      ]);
+  const timelineStartedAtMs = session.timelineStartedAt
+    ? new Date(session.timelineStartedAt).getTime()
+    : Date.now();
+  const serverElapsedSeconds =
+    playbackMode === 'SERVER_PREMIERE_AUTO'
+      ? Math.max(0, Math.floor((Date.now() - timelineStartedAtMs) / 1000))
+      : 0;
 
-      const variantIds = variants.map((v) => v.id);
-      const invRows =
-        variantIds.length > 0
-          ? await db.select().from(schema.inventory).where(inArray(schema.inventory.variantId, variantIds))
-          : [];
+  let effectiveSceneId = session.activeSceneId || null;
+  let effectiveProductId = session.activeProductId || null;
+  let effectiveVariantId = session.activeVariantId || null;
+  let effectiveDiscount = session.flashDiscountPercent ?? 20;
+  let effectiveCustomPrice: number | null = null;
+  let effectivePinnedMessage = session.pinnedMessage || '';
 
-      const primaryVariant = variants[0];
-      const basePrice = primaryVariant ? primaryVariant.priceCents : 29900;
-      const discountPercent = session.flashDiscountPercent || 0;
-      const livePriceCents =
-        discountPercent > 0
-          ? Math.round(basePrice * (1 - discountPercent / 100))
-          : primaryVariant?.promoPriceCents || basePrice;
-
-      activeProduct = {
-        id: p.id,
-        name: p.name,
-        slug: p.slug,
-        categoryName: category?.name || 'Coleção Searchy',
-        categorySlug: category?.slug || 'moda-feminina',
-        description: p.description,
-        composition: p.careInstructions,
-        fabric: p.fabricDetails,
-        originalPriceCents: basePrice,
-        originalPriceFormatted: formatBRL(basePrice),
-        livePriceCents,
-        livePriceFormatted: formatBRL(livePriceCents),
-        discountPercent,
-        savingsCents: Math.max(0, basePrice - livePriceCents),
-        savingsFormatted: formatBRL(Math.max(0, basePrice - livePriceCents)),
-        primaryImage:
-          images[0]?.url ||
-          '/src/assets/images/product_vestido_linho_1796440652245.jpg',
-        images: images.map((i) => i.url),
-        variants: variants.map((v) => {
-          const inv = invRows.find((i) => i.variantId === v.id);
-          const availableStock = inv ? inv.totalQuantity - inv.reservedQuantity : 10;
-          return {
-            id: v.id,
-            sku: v.sku,
-            size: v.size,
-            colorName: v.colorName,
-            colorHex: v.colorHex,
-            availableStock: Math.max(0, availableStock),
-            isAvailable: availableStock > 0,
-          };
-        }),
-      };
+  if (playbackMode === 'SERVER_PREMIERE_AUTO' && rawStoryboard.length > 0) {
+    const matched = resolveSceneForElapsedSeconds(rawStoryboard, serverElapsedSeconds);
+    if (matched) {
+      effectiveSceneId = matched.id;
+      effectiveProductId = matched.productId;
+      effectiveVariantId = matched.variantId || null;
+      effectiveDiscount = matched.discountPercent ?? effectiveDiscount;
+      effectiveCustomPrice = matched.customLivePriceCents ?? null;
+      if (matched.pinnedMessage) {
+        effectivePinnedMessage = matched.pinnedMessage;
+      }
+    }
+  } else if (effectiveSceneId && rawStoryboard.length > 0) {
+    const selectedScene = rawStoryboard.find((s) => s.id === effectiveSceneId);
+    if (selectedScene && selectedScene.productId === effectiveProductId) {
+      effectiveCustomPrice = selectedScene.customLivePriceCents ?? null;
     }
   }
+
+  const productIdsNeeded = [
+    ...(effectiveProductId ? [effectiveProductId] : []),
+    ...rawStoryboard.map((s) => s.productId),
+  ];
+
+  const batchMap = await enrichLiveCatalogBatch(productIdsNeeded);
+
+  const activeProduct = effectiveProductId
+    ? buildLiveProductPayload(
+        batchMap.get(effectiveProductId),
+        effectiveDiscount,
+        effectiveCustomPrice
+      )
+    : null;
+
+  const enrichedStoryboard: LiveStoryboardEnrichedScene[] = rawStoryboard
+    .map((scene) => {
+      const entry = batchMap.get(scene.productId);
+      const payload = buildLiveProductPayload(
+        entry,
+        scene.discountPercent ?? 20,
+        scene.customLivePriceCents ?? null
+      );
+      if (!payload) return null;
+      return {
+        ...scene,
+        productName: payload.name,
+        productSlug: payload.slug,
+        categoryName: payload.categoryName,
+        primaryImage: payload.primaryImage,
+        originalPriceCents: payload.originalPriceCents,
+        originalPriceFormatted: payload.originalPriceFormatted,
+        livePriceCents: payload.livePriceCents,
+        livePriceFormatted: payload.livePriceFormatted,
+        discountPercent: payload.discountPercent,
+        variants: payload.variants,
+      };
+    })
+    .filter((item): item is LiveStoryboardEnrichedScene => Boolean(item));
 
   const chatRows = await db
     .select()
@@ -3671,17 +3953,35 @@ async function getEnrichedLiveSession() {
     .orderBy(desc(schema.liveChatMessages.createdAt))
     .limit(50);
 
+  const quickReplies: LiveQuickReply[] =
+    Array.isArray(session.quickReplies) && session.quickReplies.length > 0
+      ? session.quickReplies
+      : DEFAULT_LIVE_QUICK_REPLIES;
+
   return {
     ...session,
+    playbackMode,
+    activeSceneId: effectiveSceneId,
+    activeProductId: effectiveProductId,
+    activeVariantId: effectiveVariantId,
+    flashDiscountPercent: activeProduct?.discountPercent ?? effectiveDiscount,
+    pinnedMessage: effectivePinnedMessage,
+    storyboard: rawStoryboard,
+    enrichedStoryboard,
+    quickReplies,
+    serverElapsedSeconds,
     youtubeVideoId: extractYoutubeId(session.youtubeUrl || session.youtubeVideoId),
     activeProduct,
     chatMessages: chatRows.reverse(),
   };
 }
 
+let lastPremiereSceneBroadcastKey: string | null = null;
+
 async function broadcastLiveUpdate() {
   const payload = await getEnrichedLiveSession();
   if (!payload) return;
+  lastPremiereSceneBroadcastKey = `${payload.playbackMode}:${payload.activeSceneId || ''}:${payload.activeProductId || ''}`;
   const data = `data: ${JSON.stringify(payload)}\n\n`;
 
   for (let i = liveSseClients.length - 1; i >= 0; i--) {
@@ -3694,11 +3994,87 @@ async function broadcastLiveUpdate() {
   }
 }
 
+// Sincronizador automático do Relógio Central para Estreias Programadas (SERVER_PREMIERE_AUTO)
+setInterval(async () => {
+  if (liveSseClients.length === 0) return;
+  try {
+    const [row] = await db
+      .select({
+        playbackMode: schema.liveSessions.playbackMode,
+        storyboard: schema.liveSessions.storyboard,
+        timelineStartedAt: schema.liveSessions.timelineStartedAt,
+      })
+      .from(schema.liveSessions)
+      .where(eq(schema.liveSessions.id, 'live-main-1'))
+      .limit(1);
+
+    if (!row || row.playbackMode !== 'SERVER_PREMIERE_AUTO' || !row.timelineStartedAt) {
+      return;
+    }
+
+    const storyboard = Array.isArray(row.storyboard) ? row.storyboard : [];
+    if (storyboard.length === 0) return;
+
+    const elapsed = Math.max(
+      0,
+      Math.floor((Date.now() - new Date(row.timelineStartedAt).getTime()) / 1000)
+    );
+    const matched = resolveSceneForElapsedSeconds(storyboard, elapsed);
+    const nextKey = `SERVER_PREMIERE_AUTO:${matched?.id || ''}:${matched?.productId || ''}`;
+
+    if (nextKey !== lastPremiereSceneBroadcastKey) {
+      await broadcastLiveUpdate();
+    }
+  } catch {
+    // Silencioso em loop de fundo
+  }
+}, 2000);
+
 apiRouter.get(
   '/live/current',
   asyncHandler(async (_req, res) => {
     const session = await getEnrichedLiveSession();
     return sendSuccess(res, session);
+  })
+);
+
+apiRouter.get(
+  '/app/live/manifest',
+  asyncHandler(async (req, res) => {
+    const session = await getEnrichedLiveSession();
+    const baseUrl =
+      process.env.APP_URL?.trim() || `${req.protocol}://${req.get('host')}`;
+    const cleanBase = baseUrl.replace(/\/$/, '');
+
+    return sendSuccess(res, {
+      platform: 'Searchy Live Commerce API v1',
+      readyForMobileApp: true,
+      baseUrl: cleanBase,
+      deepLinkWeb: `${cleanBase}/?tab=live`,
+      deepLinkActiveProduct: session?.activeProduct
+        ? `${cleanBase}/?tab=live&produto=${session.activeProduct.slug}`
+        : `${cleanBase}/?tab=live`,
+      appSchemePattern: 'searchy://live?produto={slug}&cena={sceneId}',
+      endpoints: {
+        currentSession: '/api/v1/live/current',
+        realtimeStreamSse: '/api/v1/live/stream',
+        sendChat: '/api/v1/live/chat',
+        sendReaction: '/api/v1/live/react',
+        createOrder: '/api/v1/checkout/orders',
+      },
+      sessionSummary: session
+        ? {
+            id: session.id,
+            title: session.title,
+            status: session.status,
+            playbackMode: session.playbackMode,
+            youtubeVideoId: session.youtubeVideoId,
+            activeSceneId: session.activeSceneId,
+            activeProductSlug: session.activeProduct?.slug || null,
+            storyboardCount: session.storyboard.length,
+          }
+        : null,
+    });
   })
 );
 
@@ -3851,52 +4227,332 @@ apiRouter.post(
   })
 );
 
+const storyboardSceneSchema = z.object({
+  id: z.string().trim().min(1).max(80),
+  title: z.string().trim().min(1).max(120),
+  productId: z.string().trim().min(1),
+  variantId: z.string().trim().nullable().optional(),
+  discountPercent: z.coerce.number().min(0).max(90),
+  customLivePriceCents: z.coerce.number().int().positive().nullable().optional(),
+  startSeconds: z.coerce.number().int().min(0).max(86400),
+  pinnedMessage: z.string().trim().max(300).optional(),
+  hostNote: z.string().trim().max(300).optional(),
+});
+
+const quickReplySchema = z.object({
+  id: z.string().trim().min(1).max(60),
+  label: z.string().trim().min(1).max(60),
+  message: z.string().trim().min(1).max(300),
+});
+
 apiRouter.put(
-  '/admin/live/session',
+  '/admin/live/storyboard',
   requireRole('OWNER', 'EDITOR', 'OPERATOR'),
   asyncHandler(async (req, res) => {
-    const { title, description, youtubeUrl, status, flashDiscountPercent, pinnedMessage } = req.body;
+    const schemaBody = z.object({
+      playbackMode: z
+        .enum(['LIVE_MANUAL', 'VIDEO_TIME_AUTO', 'SERVER_PREMIERE_AUTO'])
+        .optional(),
+      storyboard: z.array(storyboardSceneSchema).max(60).optional(),
+      quickReplies: z.array(quickReplySchema).max(20).optional(),
+    });
+    const parsed = schemaBody.parse(req.body);
 
+    const preAudit = await db.transaction(async (tx) => {
+      const [current] = await tx
+        .select()
+        .from(schema.liveSessions)
+        .where(eq(schema.liveSessions.id, 'live-main-1'))
+        .limit(1);
+      if (!current) throw AppError.notFound('LiveSession', 'live-main-1');
+
+      const sortedStoryboard = parsed.storyboard
+        ? [...parsed.storyboard].sort((a, b) => a.startSeconds - b.startSeconds)
+        : current.storyboard;
+
+      await tx
+        .update(schema.liveSessions)
+        .set({
+          playbackMode: parsed.playbackMode ?? current.playbackMode,
+          storyboard: sortedStoryboard,
+          quickReplies: parsed.quickReplies ?? current.quickReplies,
+          timelineStartedAt:
+            parsed.playbackMode === 'SERVER_PREMIERE_AUTO' && !current.timelineStartedAt
+              ? new Date()
+              : current.timelineStartedAt,
+          updatedAt: new Date(),
+        })
+        .where(eq(schema.liveSessions.id, 'live-main-1'));
+
+      return runPreAuditGuard(tx, { filterLiveOnly: true });
+    });
+
+    await broadcastLiveUpdate();
+    const enriched = await getEnrichedLiveSession();
+    return sendSuccess(res, enriched ? { ...enriched, preAudit: preAudit.report } : enriched);
+  })
+);
+
+apiRouter.post(
+  '/admin/live/premiere/start',
+  requireRole('OWNER', 'EDITOR', 'OPERATOR'),
+  asyncHandler(async (_req, res) => {
+    await db
+      .update(schema.liveSessions)
+      .set({
+        status: 'LIVE',
+        playbackMode: 'SERVER_PREMIERE_AUTO',
+        timelineStartedAt: new Date(),
+        startedAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .where(eq(schema.liveSessions.id, 'live-main-1'));
+
+    await broadcastLiveUpdate();
+    return sendSuccess(res, await getEnrichedLiveSession());
+  })
+);
+
+apiRouter.post(
+  '/admin/live/storyboard/trigger/:sceneId',
+  requireRole('OWNER', 'EDITOR', 'OPERATOR'),
+  asyncHandler(async (req, res) => {
+    const sceneId = String(req.params.sceneId || '').trim();
     const [current] = await db
       .select()
       .from(schema.liveSessions)
       .where(eq(schema.liveSessions.id, 'live-main-1'))
       .limit(1);
-
     if (!current) return sendError(res, AppError.notFound('LiveSession', 'live-main-1'));
 
-    const nextYoutubeUrl = youtubeUrl !== undefined ? String(youtubeUrl).trim() : current.youtubeUrl;
-    const [updated] = await db
+    const storyboard = Array.isArray(current.storyboard) ? current.storyboard : [];
+    const scene = storyboard.find((s) => s.id === sceneId);
+    if (!scene) {
+      return sendError(res, AppError.notFound('Cena do Storyboard', sceneId));
+    }
+
+    const [product] = await db
+      .select()
+      .from(schema.products)
+      .where(eq(schema.products.id, scene.productId))
+      .limit(1);
+
+    await db
       .update(schema.liveSessions)
       .set({
-        title: title !== undefined ? String(title) : current.title,
-        description: description !== undefined ? String(description) : current.description,
-        youtubeUrl: nextYoutubeUrl,
-        youtubeVideoId: extractYoutubeId(nextYoutubeUrl),
-        status: status !== undefined ? status : current.status,
-        flashDiscountPercent:
-          flashDiscountPercent !== undefined
-            ? Math.min(90, Math.max(0, Number(flashDiscountPercent)))
-            : current.flashDiscountPercent,
-        pinnedMessage: pinnedMessage !== undefined ? String(pinnedMessage) : current.pinnedMessage,
+        playbackMode:
+          current.playbackMode === 'SERVER_PREMIERE_AUTO'
+            ? 'LIVE_MANUAL'
+            : current.playbackMode,
+        activeSceneId: scene.id,
+        activeProductId: scene.productId,
+        activeVariantId: scene.variantId || null,
+        flashDiscountPercent: scene.discountPercent ?? current.flashDiscountPercent,
+        pinnedMessage:
+          scene.pinnedMessage ||
+          `NO AR: ${product?.name || scene.title} com ${scene.discountPercent}% OFF na Live!`,
+        highlightedAt: new Date(),
         updatedAt: new Date(),
       })
-      .where(eq(schema.liveSessions.id, 'live-main-1'))
-      .returning();
+      .where(eq(schema.liveSessions.id, 'live-main-1'));
 
-    await recordAuditEntry(
-      db,
-      req.authUser!.id,
-      'LIVE_SESSION_UPDATED',
-      'LiveSession',
-      'live-main-1',
-      current,
-      updated,
-      req.ip
-    );
     await broadcastLiveUpdate();
-
     return sendSuccess(res, await getEnrichedLiveSession());
+  })
+);
+
+apiRouter.post(
+  '/admin/live/storyboard/next',
+  requireRole('OWNER', 'EDITOR', 'OPERATOR'),
+  asyncHandler(async (_req, res) => {
+    const [current] = await db
+      .select()
+      .from(schema.liveSessions)
+      .where(eq(schema.liveSessions.id, 'live-main-1'))
+      .limit(1);
+    if (!current) return sendError(res, AppError.notFound('LiveSession', 'live-main-1'));
+
+    const storyboard = Array.isArray(current.storyboard)
+      ? [...current.storyboard].sort((a, b) => a.startSeconds - b.startSeconds)
+      : [];
+    if (storyboard.length === 0) {
+      return sendError(res, AppError.validation('O Storyboard ainda não possui cenas cadastradas.'));
+    }
+
+    const currIdx = storyboard.findIndex((s) => s.id === current.activeSceneId);
+    const nextScene =
+      currIdx >= 0 && currIdx + 1 < storyboard.length
+        ? storyboard[currIdx + 1]
+        : storyboard[0];
+
+    const [product] = await db
+      .select()
+      .from(schema.products)
+      .where(eq(schema.products.id, nextScene.productId))
+      .limit(1);
+
+    await db
+      .update(schema.liveSessions)
+      .set({
+        playbackMode: 'LIVE_MANUAL',
+        activeSceneId: nextScene.id,
+        activeProductId: nextScene.productId,
+        activeVariantId: nextScene.variantId || null,
+        flashDiscountPercent: nextScene.discountPercent ?? current.flashDiscountPercent,
+        pinnedMessage:
+          nextScene.pinnedMessage ||
+          `NO AR: ${product?.name || nextScene.title} com ${nextScene.discountPercent}% OFF na Live!`,
+        highlightedAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .where(eq(schema.liveSessions.id, 'live-main-1'));
+
+    await broadcastLiveUpdate();
+    return sendSuccess(res, await getEnrichedLiveSession());
+  })
+);
+
+apiRouter.get(
+  '/admin/live/sales',
+  requireRole('OWNER', 'EDITOR', 'OPERATOR'),
+  asyncHandler(async (_req, res) => {
+    const recentOrders = await db
+      .select()
+      .from(schema.orders)
+      .orderBy(desc(schema.orders.createdAt))
+      .limit(20);
+
+    const orderIds = recentOrders.map((o) => o.id);
+    const userIds = recentOrders
+      .map((o) => o.userId)
+      .filter((id): id is string => Boolean(id));
+
+    const [itemRows, paymentRows, userRows, activeReservations] = await Promise.all([
+      orderIds.length > 0
+        ? db.select().from(schema.orderItems).where(inArray(schema.orderItems.orderId, orderIds))
+        : Promise.resolve([]),
+      orderIds.length > 0
+        ? db.select().from(schema.payments).where(inArray(schema.payments.orderId, orderIds))
+        : Promise.resolve([]),
+      userIds.length > 0
+        ? db.select().from(schema.users).where(inArray(schema.users.id, userIds))
+        : Promise.resolve([]),
+      db
+        .select()
+        .from(schema.inventoryReservations)
+        .where(
+          and(
+            eq(schema.inventoryReservations.status, 'ACTIVE'),
+            gte(schema.inventoryReservations.expiresAt, new Date())
+          )
+        ),
+    ]);
+
+    const userMap = new Map(userRows.map((u) => [u.id, u]));
+
+    const sales = recentOrders.map((o) => {
+      const orderUser = o.userId ? userMap.get(o.userId) : undefined;
+      const pay = paymentRows.find((p) => p.orderId === o.id);
+      const items = itemRows
+        .filter((it) => it.orderId === o.id)
+        .map((it) => ({
+          productName: it.productName,
+          size: it.size,
+          colorName: it.colorName,
+          quantity: it.quantity,
+          totalFormatted: formatBRL(it.totalCents),
+        }));
+
+      return {
+        orderId: o.id,
+        displayId: o.displayId,
+        customerName: o.shippingAddress?.recipientName || orderUser?.name || 'Cliente',
+        customerPhone: orderUser?.phone || '',
+        customerEmail: o.shippingAddress?.email || o.guestEmail || orderUser?.email || '',
+        orderStatus: o.orderStatus,
+        paymentStatus: o.paymentStatus,
+        paymentMethod: pay?.paymentMethod || 'PIX',
+        totalCents: o.totalCents,
+        totalFormatted: formatBRL(o.totalCents),
+        createdAt: o.createdAt,
+        items,
+      };
+    });
+
+    return sendSuccess(res, {
+      sales,
+      activeReservationsCount: activeReservations.reduce((acc, r) => acc + r.quantity, 0),
+    });
+  })
+);
+
+apiRouter.put(
+  '/admin/live/session',
+  requireRole('OWNER', 'EDITOR', 'OPERATOR'),
+  asyncHandler(async (req, res) => {
+    const {
+      title,
+      description,
+      youtubeUrl,
+      status,
+      playbackMode,
+      flashDiscountPercent,
+      pinnedMessage,
+    } = req.body;
+
+    const preAudit = await db.transaction(async (tx) => {
+      const [current] = await tx
+        .select()
+        .from(schema.liveSessions)
+        .where(eq(schema.liveSessions.id, 'live-main-1'))
+        .limit(1);
+
+      if (!current) throw AppError.notFound('LiveSession', 'live-main-1');
+
+      const nextYoutubeUrl = youtubeUrl !== undefined ? String(youtubeUrl).trim() : current.youtubeUrl;
+      const nextMode: LivePlaybackMode =
+        playbackMode === 'VIDEO_TIME_AUTO' ||
+        playbackMode === 'SERVER_PREMIERE_AUTO' ||
+        playbackMode === 'LIVE_MANUAL'
+          ? playbackMode
+          : current.playbackMode;
+
+      const [updated] = await tx
+        .update(schema.liveSessions)
+        .set({
+          title: title !== undefined ? String(title) : current.title,
+          description: description !== undefined ? String(description) : current.description,
+          youtubeUrl: nextYoutubeUrl,
+          youtubeVideoId: extractYoutubeId(nextYoutubeUrl),
+          status: status !== undefined ? status : current.status,
+          playbackMode: nextMode,
+          flashDiscountPercent:
+            flashDiscountPercent !== undefined
+              ? Math.min(90, Math.max(0, Number(flashDiscountPercent)))
+              : current.flashDiscountPercent,
+          pinnedMessage: pinnedMessage !== undefined ? String(pinnedMessage) : current.pinnedMessage,
+          updatedAt: new Date(),
+        })
+        .where(eq(schema.liveSessions.id, 'live-main-1'))
+        .returning();
+
+      await recordAuditEntry(
+        tx,
+        req.authUser!.id,
+        'LIVE_SESSION_UPDATED',
+        'LiveSession',
+        'live-main-1',
+        current,
+        updated,
+        req.ip
+      );
+
+      return runPreAuditGuard(tx, { filterLiveOnly: true });
+    });
+
+    await broadcastLiveUpdate();
+    const enriched = await getEnrichedLiveSession();
+    return sendSuccess(res, enriched ? { ...enriched, preAudit: preAudit.report } : enriched);
   })
 );
 
@@ -3904,7 +4560,7 @@ apiRouter.post(
   '/admin/live/highlight',
   requireRole('OWNER', 'EDITOR', 'OPERATOR'),
   asyncHandler(async (req, res) => {
-    const { productId, variantId, flashDiscountPercent, pinnedMessage } = req.body;
+    const { productId, variantId, flashDiscountPercent, pinnedMessage, sceneId } = req.body;
     if (!productId) {
       return sendError(res, AppError.validation('Informe o productId para destacar.'));
     }
@@ -3932,6 +4588,11 @@ apiRouter.post(
     await db
       .update(schema.liveSessions)
       .set({
+        playbackMode:
+          current?.playbackMode === 'SERVER_PREMIERE_AUTO'
+            ? 'LIVE_MANUAL'
+            : current?.playbackMode || 'LIVE_MANUAL',
+        activeSceneId: sceneId || null,
         activeProductId: productId,
         activeVariantId: variantId || null,
         flashDiscountPercent: discount,
@@ -3967,6 +4628,7 @@ apiRouter.post(
     await db
       .update(schema.liveSessions)
       .set({
+        activeSceneId: null,
         activeProductId: null,
         activeVariantId: null,
         highlightedAt: null,
@@ -3989,6 +4651,7 @@ const studioComponentSchema = z.object({
   type: z.enum([
     'hero_banner',
     'categories',
+    'flash_offers',
     'releases',
     'lookbook',
     'live_commerce',
@@ -5554,6 +6217,150 @@ apiRouter.patch(
     });
 
     return sendSuccess(res, updated);
+  })
+);
+
+// ==========================================
+// 19. AUDITORIA DE PREÇOS, MARGEM & PROTEÇÃO DE CUSTO
+// ==========================================
+apiRouter.get(
+  '/admin/pricing-audit',
+  requireRole('OWNER', 'EDITOR', 'OPERATOR'),
+  asyncHandler(async (req, res) => {
+    const productId = typeof req.query.productId === 'string' ? req.query.productId : undefined;
+    const couponId = typeof req.query.couponId === 'string' ? req.query.couponId : undefined;
+    const report = await executePricingAudit({
+      filterProductId: productId,
+      filterCouponId: couponId,
+    });
+    return sendSuccess(res, report);
+  })
+);
+
+apiRouter.post(
+  '/admin/pricing-audit/run',
+  requireRole('OWNER', 'EDITOR', 'OPERATOR'),
+  asyncHandler(async (req, res) => {
+    const report = await executePricingAudit();
+    await recordAuditEntry(
+      db,
+      req.authUser!.id,
+      'PRICING_AUDIT_EXECUTED',
+      'PricingAudit',
+      'catalog-full',
+      null,
+      report.summary,
+      req.ip
+    );
+    return sendSuccess(res, report);
+  })
+);
+
+apiRouter.put(
+  '/admin/pricing-audit/config',
+  requireRole('OWNER', 'EDITOR'),
+  asyncHandler(async (req, res) => {
+    const schemaCfg = z.object({
+      autoPreAuditOnSave: z.boolean().optional(),
+      includeGatewayFeeInCost: z.boolean().optional(),
+      gatewayFeePercent: z.coerce.number().min(0).max(40).optional(),
+      fixedExpenseCents: z.coerce.number().int().min(0).max(500000).optional(),
+      minMarginPercent: z.coerce.number().min(0).max(80).optional(),
+      allowCouponOnPromoByDefault: z.boolean().optional(),
+      blockNegativeMarginAtCheckout: z.boolean().optional(),
+      blockSaveOnNegativeMargin: z.boolean().optional(),
+    });
+    const parsed = schemaCfg.parse(req.body) as Partial<PricingProtectionConfig>;
+    const config = await updatePricingProtectionConfig(parsed, req.authUser!.id, req.ip);
+    const report = await executePricingAudit();
+    return sendSuccess(res, { config, report });
+  })
+);
+
+apiRouter.post(
+  '/admin/pricing-audit/fix',
+  requireRole('OWNER', 'EDITOR'),
+  asyncHandler(async (req, res) => {
+    const schemaFix = z.object({
+      mode: z.enum(['SINGLE', 'BATCH_NEGATIVE', 'BATCH_ALL']).default('SINGLE'),
+      findingId: z.string().optional(),
+      disableGlobalStackingIfNeeded: z.boolean().optional().default(true),
+    });
+    const parsed = schemaFix.parse(req.body);
+    const result = await applyPricingAuditAutoFix({
+      mode: parsed.mode,
+      findingId: parsed.findingId,
+      disableGlobalStackingIfNeeded: parsed.disableGlobalStackingIfNeeded,
+      actorId: req.authUser!.id,
+      ipAddress: req.ip,
+    });
+    if (result.liveUpdated) {
+      await broadcastLiveUpdate();
+    }
+    return sendSuccess(res, {
+      appliedCount: result.appliedCount,
+      report: result.reportAfter,
+    });
+  })
+);
+
+apiRouter.patch(
+  '/admin/variants/:id/pricing',
+  requireRole('OWNER', 'EDITOR'),
+  asyncHandler(async (req, res) => {
+    const variantId = String(req.params.id);
+    const schemaVarPricing = z.object({
+      priceCents: z.coerce.number().int().min(0).optional(),
+      promoPriceCents: z.coerce.number().int().min(0).nullable().optional(),
+      costPriceCents: z.coerce.number().int().min(0).nullable().optional(),
+      minSalePriceCents: z.coerce.number().int().min(0).nullable().optional(),
+    });
+    const parsed = schemaVarPricing.parse(req.body);
+
+    const saved = await db.transaction(async (tx) => {
+      const [current] = await tx
+        .select()
+        .from(schema.productVariants)
+        .where(eq(schema.productVariants.id, variantId))
+        .limit(1);
+      if (!current) throw AppError.notFound('ProductVariant', variantId);
+
+      const [updated] = await tx
+        .update(schema.productVariants)
+        .set({
+          priceCents: parsed.priceCents !== undefined ? parsed.priceCents : current.priceCents,
+          promoPriceCents:
+            parsed.promoPriceCents !== undefined
+              ? parsed.promoPriceCents && parsed.promoPriceCents > 0
+                ? parsed.promoPriceCents
+                : null
+              : current.promoPriceCents,
+          costPriceCents:
+            parsed.costPriceCents !== undefined ? parsed.costPriceCents : current.costPriceCents,
+          minSalePriceCents:
+            parsed.minSalePriceCents !== undefined
+              ? parsed.minSalePriceCents
+              : current.minSalePriceCents,
+        })
+        .where(eq(schema.productVariants.id, variantId))
+        .returning();
+
+      await recordAuditEntry(
+        tx,
+        req.authUser!.id,
+        'VARIANT_PRICING_UPDATED',
+        'ProductVariant',
+        variantId,
+        current,
+        updated,
+        req.ip
+      );
+
+      const preAudit = await runPreAuditGuard(tx, { filterProductId: current.productId });
+      return { updated, preAudit: preAudit.report };
+    });
+
+    return sendSuccess(res, { ...saved.updated, preAudit: saved.preAudit });
   })
 );
 

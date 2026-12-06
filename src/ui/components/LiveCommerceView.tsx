@@ -26,9 +26,18 @@ import {
   Settings,
   X,
   Trash2,
+  MessageCircle,
+  Clock,
+  Copy,
 } from 'lucide-react';
-import { LiveSessionData, CartItem, StoreSettings } from '../types.ts';
+import { LiveActiveProduct, LiveSessionData, CartItem, StoreSettings } from '../types.ts';
 import { useAuth } from '../context/AuthContext.tsx';
+import { formatBRL } from '../../shared/domain/money.ts';
+import {
+  buildLiveDirectLink,
+  formatSecondsToMMSS,
+  resolveSceneForElapsedSeconds,
+} from '../../shared/domain/liveStoryboard.ts';
 
 interface LiveCommerceViewProps {
   onClose: () => void;
@@ -38,6 +47,8 @@ interface LiveCommerceViewProps {
   storeSettings?: StoreSettings | null;
   cartCount: number;
   onOpenCart: () => void;
+  deepLinkedProductSlug?: string | null;
+  deepLinkedSceneId?: string | null;
 }
 
 interface FloatingHeart {
@@ -47,7 +58,7 @@ interface FloatingHeart {
 }
 
 function parseYoutubeIdClient(urlOrId?: string): string {
-  if (!urlOrId) return 'dQw4w9WgXcQ';
+  if (!urlOrId) return '5D0i7mtlqLs';
   const clean = urlOrId.trim();
   if (/^[a-zA-Z0-9_-]{11}$/.test(clean)) return clean;
   const patterns = [
@@ -67,8 +78,11 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
   onAddToCart,
   onBuyNow,
   onOpenProduct,
+  storeSettings,
   cartCount,
   onOpenCart,
+  deepLinkedProductSlug,
+  deepLinkedSceneId,
 }) => {
   const { isStaff, authFetch, login } = useAuth();
 
@@ -81,6 +95,7 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
   const [floatingIcons, setFloatingIcons] = useState<FloatingHeart[]>([]);
   const [addedSuccess, setAddedSuccess] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [copiedProductLink, setCopiedProductLink] = useState(false);
   const [sseConnected, setSseConnected] = useState(true);
 
   // Estados do Player Proprietário Searchy (YouTube IFrame API via postMessage)
@@ -90,6 +105,8 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [cssFullscreen, setCssFullscreen] = useState(false);
   const [playerReady, setPlayerReady] = useState(false);
+  const [videoCurrentTime, setVideoCurrentTime] = useState(0);
+  const appliedDeepLinkSeekRef = useRef(false);
 
   // Painel Rápido de Configuração do Link Ao Vivo (para o Admin direto na tela da Live)
   const [showConfigModal, setShowConfigModal] = useState(false);
@@ -254,6 +271,9 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
           if (typeof data.info.volume === 'number') {
             setVolume(data.info.volume);
           }
+          if (typeof data.info.currentTime === 'number') {
+            setVideoCurrentTime(Math.floor(data.info.currentTime));
+          }
         }
       } catch {
         // Ignora mensagens de outros scripts
@@ -263,6 +283,15 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
     window.addEventListener('message', handleYoutubeMessage);
     return () => window.removeEventListener('message', handleYoutubeMessage);
   }, []);
+
+  // Ticker local suave de 1s quando em reprodução para sincronizar VIDEO_TIME_AUTO mesmo entre eventos infoDelivery
+  useEffect(() => {
+    if (!isPlaying || !playerReady) return;
+    const timer = setInterval(() => {
+      setVideoCurrentTime((prev) => prev + 1);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [isPlaying, playerReady]);
 
   const handleIframeLoad = () => {
     setPlayerReady(true);
@@ -279,6 +308,26 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
       sendPlayerCommand('playVideo');
     }
   };
+
+  // Se cliente abriu via Deep Link com cena específica em modo VIDEO_TIME_AUTO, posiciona o vídeo nessa cena
+  useEffect(() => {
+    if (
+      !playerReady ||
+      appliedDeepLinkSeekRef.current ||
+      !liveData?.enrichedStoryboard?.length ||
+      (!deepLinkedSceneId && !deepLinkedProductSlug)
+    ) {
+      return;
+    }
+    const targetScene = deepLinkedSceneId
+      ? liveData.enrichedStoryboard.find((s) => s.id === deepLinkedSceneId)
+      : liveData.enrichedStoryboard.find((s) => s.productSlug === deepLinkedProductSlug);
+    if (targetScene && liveData.playbackMode === 'VIDEO_TIME_AUTO') {
+      appliedDeepLinkSeekRef.current = true;
+      setVideoCurrentTime(targetScene.startSeconds);
+      sendPlayerCommand('seekTo', [targetScene.startSeconds, true]);
+    }
+  }, [playerReady, liveData, deepLinkedSceneId, deepLinkedProductSlug, sendPlayerCommand]);
 
   const handleTogglePlay = () => {
     if (isPlaying) {
@@ -338,20 +387,20 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
 
+  const exitFullscreenIfActive = useCallback(async () => {
+    if (document.fullscreenElement) {
+      await document.exitFullscreen().catch(() => {});
+    }
+    setIsFullscreen(false);
+    setCssFullscreen(false);
+  }, []);
+
   const handleToggleFullscreen = async () => {
     const container = playerContainerRef.current;
     if (!container) return;
 
-    if (document.fullscreenElement) {
-      await document.exitFullscreen().catch(() => {});
-      setIsFullscreen(false);
-      setCssFullscreen(false);
-      return;
-    }
-
-    if (cssFullscreen) {
-      setCssFullscreen(false);
-      setIsFullscreen(false);
+    if (document.fullscreenElement || cssFullscreen) {
+      await exitFullscreenIfActive();
       return;
     }
 
@@ -470,10 +519,89 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
     setTimeout(() => setCopiedLink(false), 2500);
   };
 
-  const activeProduct = liveData?.activeProduct;
+  const storyboardScenes = liveData?.enrichedStoryboard || [];
+  const isVideoTimeAuto =
+    liveData?.playbackMode === 'VIDEO_TIME_AUTO' && storyboardScenes.length > 0;
+
+  const matchedVideoScene = isVideoTimeAuto
+    ? resolveSceneForElapsedSeconds(storyboardScenes, videoCurrentTime)
+    : storyboardScenes.find((s) => s.id === liveData?.activeSceneId) || null;
+
+  const activeProduct: LiveActiveProduct | null = (() => {
+    if (isVideoTimeAuto && matchedVideoScene) {
+      const savingsCents = Math.max(
+        0,
+        matchedVideoScene.originalPriceCents - matchedVideoScene.livePriceCents
+      );
+      return {
+        id: matchedVideoScene.productId,
+        name: matchedVideoScene.productName,
+        slug: matchedVideoScene.productSlug,
+        categoryName: matchedVideoScene.categoryName,
+        categorySlug: '',
+        description: '',
+        originalPriceCents: matchedVideoScene.originalPriceCents,
+        originalPriceFormatted: matchedVideoScene.originalPriceFormatted,
+        livePriceCents: matchedVideoScene.livePriceCents,
+        livePriceFormatted: matchedVideoScene.livePriceFormatted,
+        discountPercent: matchedVideoScene.discountPercent,
+        savingsCents,
+        savingsFormatted: formatBRL(savingsCents),
+        primaryImage: matchedVideoScene.primaryImage,
+        images: [matchedVideoScene.primaryImage],
+        variants: matchedVideoScene.variants,
+      };
+    }
+    return liveData?.activeProduct || null;
+  })();
+
+  const effectivePinnedMessage =
+    (isVideoTimeAuto && matchedVideoScene?.pinnedMessage) || liveData?.pinnedMessage || '';
+
+  useEffect(() => {
+    if (!activeProduct || activeProduct.variants.length === 0) return;
+    setSelectedVariantId((prev) => {
+      if (prev && activeProduct.variants.some((v) => v.id === prev && v.isAvailable)) {
+        return prev;
+      }
+      const firstAvail =
+        activeProduct.variants.find((v) => v.isAvailable) || activeProduct.variants[0];
+      return firstAvail ? firstAvail.id : null;
+    });
+  }, [activeProduct?.id]);
+
   const selectedVariant =
     activeProduct?.variants.find((v) => v.id === selectedVariantId) ||
     activeProduct?.variants[0];
+
+  const handleCopyProductDirectLink = () => {
+    if (!activeProduct) return;
+    const url = buildLiveDirectLink({
+      origin: typeof window !== 'undefined' ? window.location.origin : '',
+      productSlug: activeProduct.slug,
+      sceneId: matchedVideoScene?.id,
+    });
+    navigator.clipboard.writeText(url).catch(() => {});
+    setCopiedProductLink(true);
+    setTimeout(() => setCopiedProductLink(false), 2500);
+  };
+
+  const whatsappDigits = String(storeSettings?.contact?.whatsapp || '').replace(/\D/g, '');
+  const formattedWaNumber = whatsappDigits
+    ? whatsappDigits.startsWith('55')
+      ? whatsappDigits
+      : `55${whatsappDigits}`
+    : '';
+  const whatsappDirectHref =
+    formattedWaNumber && activeProduct
+      ? `https://wa.me/${formattedWaNumber}?text=${encodeURIComponent(
+          `Olá equipe Searchy! Estou assistindo à Live e quero saber mais sobre "${activeProduct.name}" (${activeProduct.livePriceFormatted}).`
+        )}`
+      : formattedWaNumber
+      ? `https://wa.me/${formattedWaNumber}?text=${encodeURIComponent(
+          'Olá equipe Searchy! Estou assistindo à Live e gostaria de atendimento.'
+        )}`
+      : '';
 
   const handleAddToCartLive = () => {
     if (!activeProduct || !selectedVariant) return;
@@ -489,6 +617,8 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
       unitPriceCents: activeProduct.livePriceCents,
       quantity: 1,
       maxStock: selectedVariant.availableStock || 10,
+      fromLive: true,
+      liveSceneId: matchedVideoScene?.id || liveData?.activeSceneId || null,
     };
 
     onAddToCart(item);
@@ -496,7 +626,7 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
     setTimeout(() => setAddedSuccess(false), 2500);
   };
 
-  const handleBuyNowLive = () => {
+  const handleBuyNowLive = async () => {
     if (!activeProduct || !selectedVariant) return;
 
     const item: CartItem = {
@@ -510,9 +640,27 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
       unitPriceCents: activeProduct.livePriceCents,
       quantity: 1,
       maxStock: selectedVariant.availableStock || 10,
+      fromLive: true,
+      liveSceneId: matchedVideoScene?.id || liveData?.activeSceneId || null,
     };
 
+    await exitFullscreenIfActive();
     onBuyNow(item);
+  };
+
+  const handleOpenProductFromLive = async (slug: string) => {
+    await exitFullscreenIfActive();
+    onOpenProduct(slug);
+  };
+
+  const handleOpenCartFromLive = async () => {
+    await exitFullscreenIfActive();
+    onOpenCart();
+  };
+
+  const handleCloseLive = async () => {
+    await exitFullscreenIfActive();
+    onClose();
   };
 
   const isLive = liveData?.status === 'LIVE';
@@ -523,11 +671,20 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
     typeof window !== 'undefined' ? encodeURIComponent(window.location.origin) : '';
 
   return (
-    <div className="min-h-screen bg-zinc-950 text-white flex flex-col selection:bg-rose-500 selection:text-white">
-      <header className="sticky top-0 z-40 bg-zinc-900/90 backdrop-blur-md border-b border-zinc-800 px-3 sm:px-6 py-2.5 flex items-center justify-between">
+    <div
+      ref={playerContainerRef}
+      className={`bg-zinc-950 text-white flex flex-col selection:bg-rose-500 selection:text-white ${
+        cssFullscreen
+          ? 'fixed inset-0 z-50 w-screen h-screen overflow-hidden'
+          : isFullscreen
+          ? 'w-screen h-screen overflow-hidden'
+          : 'min-h-screen'
+      }`}
+    >
+      <header className="sticky top-0 z-40 bg-zinc-900/95 backdrop-blur-md border-b border-zinc-800 px-3 sm:px-6 py-2 flex items-center justify-between shrink-0">
         <div className="flex items-center gap-3">
           <button
-            onClick={onClose}
+            onClick={handleCloseLive}
             className="p-1.5 text-zinc-300 hover:text-white hover:bg-zinc-800 rounded-xs transition-colors flex items-center gap-1 text-xs font-bold uppercase tracking-wider cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4" />
@@ -605,7 +762,7 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
           </button>
 
           <button
-            onClick={onOpenCart}
+            onClick={handleOpenCartFromLive}
             className="p-1.5 text-zinc-300 hover:text-white hover:bg-zinc-800 rounded-xs transition-colors relative flex items-center gap-1 cursor-pointer"
             title="Abrir Sacola"
           >
@@ -761,21 +918,32 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
         </div>
       )}
 
-      {liveData?.pinnedMessage && (
+      {effectivePinnedMessage && (
         <div className="bg-gradient-to-r from-rose-950 via-zinc-900 to-rose-950 border-b border-rose-900/50 px-4 py-1.5 text-center text-xs font-medium text-rose-200 flex items-center justify-center gap-2 shadow-xs">
           <Sparkles className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-          <span className="truncate">{liveData.pinnedMessage}</span>
+          <span className="truncate">{effectivePinnedMessage}</span>
         </div>
       )}
 
-      <main className="flex-1 max-w-7xl w-full mx-auto p-2 sm:p-4 lg:p-6 grid grid-cols-1 lg:grid-cols-12 gap-4 pb-12">
-        <div className="lg:col-span-7 flex flex-col gap-3">
+      <main
+        className={
+          isFullscreen
+            ? 'flex-1 w-full min-h-0 p-2 sm:p-3 flex flex-col lg:flex-row gap-3 overflow-hidden'
+            : 'flex-1 max-w-7xl w-full mx-auto p-2 sm:p-4 lg:p-6 grid grid-cols-1 lg:grid-cols-12 gap-4 pb-12'
+        }
+      >
+        <div
+          className={
+            isFullscreen
+              ? 'lg:flex-1 flex flex-col gap-2 shrink-0 lg:shrink lg:min-h-0'
+              : 'lg:col-span-7 flex flex-col gap-3'
+          }
+        >
           {/* Janela do Player 100% Blindada e Controlada pelo Searchy */}
           <div
-            ref={playerContainerRef}
             className={`relative bg-black rounded-xs overflow-hidden border border-zinc-800 shadow-xl flex flex-col justify-between select-none ${
-              cssFullscreen
-                ? 'fixed inset-0 z-50 w-screen h-screen rounded-none border-0'
+              isFullscreen
+                ? 'aspect-video w-full lg:aspect-auto lg:flex-1 lg:min-h-0'
                 : 'aspect-video w-full'
             }`}
           >
@@ -987,25 +1155,79 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
             </div>
           </div>
 
-          <div className="bg-zinc-900/60 border border-zinc-800 p-3.5 rounded-xs text-xs text-zinc-300">
-            <h2 className="font-bold text-sm text-zinc-100 mb-1">
-              {liveData?.title || 'Live Commerce Exclusiva Searchy'}
-            </h2>
-            <p className="text-zinc-400 leading-relaxed">
-              {liveData?.description ||
-                'Apresentação autoral by Edson Grubert com tecidos premium em linho e alfaiataria. Compras realizadas durante a transmissão contam com condições especiais em tempo real.'}
-            </p>
-          </div>
+          {!isFullscreen && isVideoTimeAuto && storyboardScenes.length > 0 && (
+            <div className="bg-zinc-900 border border-zinc-800 p-3 rounded-xs space-y-2">
+              <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                <span className="font-bold text-zinc-200 flex items-center gap-1.5">
+                  <Clock className="w-3.5 h-3.5 text-amber-400" />
+                  Capítulos & Ofertas desta Apresentação (toque para pular)
+                </span>
+                <span className="font-mono text-amber-300">
+                  {formatSecondsToMMSS(videoCurrentTime)}
+                </span>
+              </div>
+              <div className="flex gap-2 overflow-x-auto pb-1 no-scrollbar">
+                {storyboardScenes.map((scene) => {
+                  const isCurrent = matchedVideoScene?.id === scene.id;
+                  return (
+                    <button
+                      key={scene.id}
+                      type="button"
+                      onClick={() => {
+                        setVideoCurrentTime(scene.startSeconds);
+                        sendPlayerCommand('seekTo', [scene.startSeconds, true]);
+                        sendPlayerCommand('playVideo');
+                        setIsPlaying(true);
+                      }}
+                      className={`px-2.5 py-1.5 rounded-xs border text-left shrink-0 transition-all cursor-pointer ${
+                        isCurrent
+                          ? 'bg-rose-600/20 border-rose-500 text-white'
+                          : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
+                      }`}
+                    >
+                      <span className="text-[10px] font-mono text-amber-400 block">
+                        {formatSecondsToMMSS(scene.startSeconds)}
+                      </span>
+                      <span className="text-[11px] font-bold whitespace-nowrap block">
+                        {scene.productName.slice(0, 22)}
+                      </span>
+                      <span className="text-[10px] font-mono text-rose-400">
+                        {scene.livePriceFormatted}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {!isFullscreen && (
+            <div className="bg-zinc-900/60 border border-zinc-800 p-3.5 rounded-xs text-xs text-zinc-300">
+              <h2 className="font-bold text-sm text-zinc-100 mb-1">
+                {liveData?.title || 'Live Commerce Exclusiva Searchy'}
+              </h2>
+              <p className="text-zinc-400 leading-relaxed">
+                {liveData?.description ||
+                  'Apresentação autoral by Edson Grubert com tecidos premium em linho e alfaiataria. Compras realizadas durante a transmissão contam com condições especiais em tempo real.'}
+              </p>
+            </div>
+          )}
         </div>
 
-        <div className="lg:col-span-5 flex flex-col gap-4">
+        <div
+          className={
+            isFullscreen
+              ? 'flex-1 lg:flex-none lg:w-[400px] xl:w-[430px] shrink-0 flex flex-col gap-3 min-h-0 overflow-y-auto pr-0.5'
+              : 'lg:col-span-5 flex flex-col gap-4'
+          }
+        >
           {loading ? (
             <div className="bg-zinc-900/80 border border-zinc-800 p-6 text-center rounded-xs text-zinc-400">
               <div className="w-6 h-6 border-2 border-rose-500 border-t-transparent animate-spin rounded-full mx-auto mb-2" />
               <p className="text-xs font-mono">Sincronizando transmissão...</p>
             </div>
           ) : activeProduct ? (
-            <div className="bg-zinc-900 border-2 border-rose-500 rounded-xs p-4 shadow-2xl relative overflow-hidden transition-all duration-300">
+            <div className="bg-zinc-900 border-2 border-rose-500 rounded-xs p-3.5 sm:p-4 shadow-2xl relative overflow-hidden transition-all duration-300 shrink-0">
               <div className="flex items-center justify-between mb-3 border-b border-zinc-800 pb-2.5">
                 <div className="flex items-center gap-2">
                   <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping" />
@@ -1024,8 +1246,8 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
                 <img
                   src={activeProduct.primaryImage}
                   alt={activeProduct.name}
-                  className="w-24 h-32 sm:w-28 sm:h-36 object-cover rounded-xs border border-zinc-700 bg-zinc-800 shrink-0 cursor-pointer"
-                  onClick={() => onOpenProduct(activeProduct.slug)}
+                  className="w-20 h-28 sm:w-28 sm:h-36 object-cover rounded-xs border border-zinc-700 bg-zinc-800 shrink-0 cursor-pointer"
+                  onClick={() => handleOpenProductFromLive(activeProduct.slug)}
                 />
                 <div className="flex-1 flex flex-col justify-between">
                   <div>
@@ -1034,7 +1256,7 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
                     </span>
                     <h3
                       className="font-bold text-sm sm:text-base text-zinc-100 leading-tight cursor-pointer hover:text-rose-400 transition-colors"
-                      onClick={() => onOpenProduct(activeProduct.slug)}
+                      onClick={() => handleOpenProductFromLive(activeProduct.slug)}
                     >
                       {activeProduct.name}
                     </h3>
@@ -1057,7 +1279,7 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
                   </div>
 
                   <button
-                    onClick={() => onOpenProduct(activeProduct.slug)}
+                    onClick={() => handleOpenProductFromLive(activeProduct.slug)}
                     className="text-[11px] text-zinc-400 hover:text-zinc-200 underline mt-1 flex items-center gap-1 cursor-pointer"
                   >
                     <span>Ver fotos e tabela de medidas</span>
@@ -1127,9 +1349,37 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
                 </button>
               </div>
 
-              <div className="mt-2.5 flex items-center justify-center gap-2 text-[10px] text-zinc-400">
-                <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-                <span>Compra protegida • Estoque sincronizado em tempo real</span>
+              <div className="mt-2.5 flex items-center justify-between gap-2 text-[10px] text-zinc-400">
+                <div className="flex items-center gap-1.5">
+                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  <span>Compra protegida • Estoque real</span>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleCopyProductDirectLink}
+                    className="px-2 py-1 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 rounded-xs flex items-center gap-1 cursor-pointer"
+                    title="Copiar link direto desta peça na live"
+                  >
+                    {copiedProductLink ? (
+                      <Check className="w-3 h-3 text-emerald-400" />
+                    ) : (
+                      <Copy className="w-3 h-3" />
+                    )}
+                    <span>{copiedProductLink ? 'Copiado!' : 'Link Direct'}</span>
+                  </button>
+                  {whatsappDirectHref && (
+                    <a
+                      href={whatsappDirectHref}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="px-2 py-1 bg-emerald-700 hover:bg-emerald-600 text-white rounded-xs flex items-center gap-1 font-bold"
+                    >
+                      <MessageCircle className="w-3 h-3" />
+                      <span>WhatsApp</span>
+                    </a>
+                  )}
+                </div>
               </div>
             </div>
           ) : (
@@ -1144,7 +1394,11 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
             </div>
           )}
 
-          <div className="bg-zinc-900 border border-zinc-800 rounded-xs flex flex-col h-72 sm:h-80 shadow-md">
+          <div
+            className={`bg-zinc-900 border border-zinc-800 rounded-xs flex flex-col shadow-md ${
+              isFullscreen ? 'min-h-[220px] lg:flex-1' : 'h-72 sm:h-80'
+            }`}
+          >
             <div className="p-2.5 bg-zinc-800/80 border-b border-zinc-700/60 flex items-center justify-between text-xs">
               <div className="flex items-center gap-1.5 font-bold text-zinc-200">
                 <span

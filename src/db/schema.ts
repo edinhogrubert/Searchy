@@ -8,6 +8,12 @@ import {
 } from 'drizzle-orm/pg-core';
 import type { StudioLayoutState } from '../shared/domain/studio.ts';
 import type { EmbeddingConfig } from '../shared/domain/embeddingConfig.ts';
+import type {
+  LivePlaybackMode,
+  LiveQuickReply,
+  LiveStoryboardScene,
+} from '../shared/domain/liveStoryboard.ts';
+import type { PricingProtectionConfig } from '../shared/domain/pricingAudit.ts';
 
 export type UserRole = 'OWNER' | 'EDITOR' | 'OPERATOR' | 'CUSTOMER';
 
@@ -39,6 +45,7 @@ export interface StoreSettingsConfig {
     isActive: boolean;
   }[];
   embeddingSettings?: EmbeddingConfig;
+  pricingProtection?: PricingProtectionConfig;
 }
 
 export interface SizeChartTemplate {
@@ -65,6 +72,44 @@ export interface ReturnRequestedItem {
   currentSize: string;
   desiredSize?: string;
   quantity: number;
+}
+
+export interface OrderPricingSnapshotItem {
+  variantId: string;
+  sku: string;
+  quantity: number;
+  listPriceCents: number;
+  promoPriceCents: number | null;
+  livePriceCents: number | null;
+  appliedUnitPriceCents: number;
+  referenceCostCents: number | null;
+  absoluteFloorCents: number;
+  recommendedFloorCents: number;
+  appliedDiscounts: ('PROMO_PRICE' | 'LIVE_DISCOUNT' | 'COUPON')[];
+  unitStatus: 'OK' | 'WARNING' | 'CRITICAL' | 'MISSING_COST';
+}
+
+export interface OrderPricingSnapshot {
+  evaluatedAt: string;
+  subtotalCents: number;
+  couponCode: string | null;
+  couponDiscountCents: number;
+  shippingCents: number;
+  totalCents: number;
+  gatewayFeePercent: number;
+  estimatedGatewayFeeCents: number;
+  fixedExpenseCents: number;
+  totalReferenceCostCents: number;
+  estimatedMarginCents: number;
+  estimatedMarginPercent: number;
+  pricingRuleUsed: {
+    allowCouponOnPromoByDefault: boolean;
+    blockNegativeMarginAtCheckout: boolean;
+    includeGatewayFeeInCost: boolean;
+    minMarginPercent: number;
+    cappedByCostGuard: boolean;
+  };
+  items: OrderPricingSnapshotItem[];
 }
 
 export const users = pgTable('users', {
@@ -138,6 +183,8 @@ export const productVariants = pgTable('product_variants', {
   size: text('size').notNull(),
   priceCents: integer('price_cents').notNull(),
   promoPriceCents: integer('promo_price_cents'),
+  costPriceCents: integer('cost_price_cents'),
+  minSalePriceCents: integer('min_sale_price_cents'),
   barcode: text('barcode').notNull().default(''),
   weightGrams: integer('weight_grams').notNull().default(350),
   heightCm: integer('height_cm').notNull().default(5),
@@ -195,6 +242,8 @@ export const coupons = pgTable('coupons', {
   perUserLimit: integer('per_user_limit').notNull().default(1),
   startsAt: timestamp('starts_at', { withTimezone: true }),
   expiresAt: timestamp('expires_at', { withTimezone: true }),
+  allowWithPromo: boolean('allow_with_promo').notNull().default(false),
+  allowInLive: boolean('allow_in_live').notNull().default(false),
   isActive: boolean('is_active').notNull().default(true),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 });
@@ -227,6 +276,7 @@ export const orders = pgTable('orders', {
   couponId: text('coupon_id'),
   shippingService: text('shipping_service').notNull().default('standard'),
   shippingAddress: jsonb('shipping_address').$type<ShippingAddressJson>().notNull(),
+  pricingSnapshot: jsonb('pricing_snapshot').$type<OrderPricingSnapshot | null>(),
   idempotencyKey: text('idempotency_key').unique(),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
@@ -326,10 +376,15 @@ export const liveSessions = pgTable('live_sessions', {
   youtubeVideoId: text('youtube_video_id').notNull(),
   youtubeUrl: text('youtube_url').notNull(),
   status: text('status').$type<'LIVE' | 'UPCOMING' | 'ENDED'>().notNull().default('LIVE'),
+  playbackMode: text('playback_mode').$type<LivePlaybackMode>().notNull().default('LIVE_MANUAL'),
   activeProductId: text('active_product_id'),
   activeVariantId: text('active_variant_id'),
+  activeSceneId: text('active_scene_id'),
   flashDiscountPercent: integer('flash_discount_percent').notNull().default(20),
   pinnedMessage: text('pinned_message').notNull().default(''),
+  storyboard: jsonb('storyboard').$type<LiveStoryboardScene[]>().notNull().default([]),
+  quickReplies: jsonb('quick_replies').$type<LiveQuickReply[]>().notNull().default([]),
+  timelineStartedAt: timestamp('timeline_started_at', { withTimezone: true }),
   viewerCount: integer('viewer_count').notNull().default(0),
   likeCount: integer('like_count').notNull().default(0),
   highlightedAt: timestamp('highlighted_at', { withTimezone: true }),

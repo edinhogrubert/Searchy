@@ -1,6 +1,7 @@
 export type StudioComponentType =
   | 'hero_banner'
   | 'categories'
+  | 'flash_offers'
   | 'releases'
   | 'lookbook'
   | 'live_commerce'
@@ -84,8 +85,16 @@ export const STUDIO_COMPONENT_LIBRARY: StudioLibraryTemplate[] = [
     name: 'Categorias',
     subtitle: 'Explore nossa coleção',
     ctaLabel: 'Ver categoria',
-    defaultWidth: '50%',
-    defaultBg: '#F8F6F1',
+    defaultWidth: '100%',
+    defaultBg: '#FFFFFF',
+  },
+  {
+    type: 'flash_offers',
+    name: 'SuperOfertas & Cupons',
+    subtitle: 'Ofertas relâmpago com contagem regressiva e cupom ativo',
+    ctaLabel: 'Ver mais',
+    defaultWidth: '100%',
+    defaultBg: '#FFFFFF',
   },
   {
     type: 'releases',
@@ -206,7 +215,7 @@ export function createDefaultStudioLayout(): StudioLayoutState {
           textColor: '#171717',
           backgroundOpacity: 100,
           borderRadius: 6,
-          paddingY: 36,
+          paddingY: 20,
         },
       },
       {
@@ -218,11 +227,27 @@ export function createDefaultStudioLayout(): StudioLayoutState {
         visible: true,
         width: '100%',
         style: {
-          backgroundColor: '#F8F6F1',
+          backgroundColor: '#FFFFFF',
           textColor: '#171717',
           backgroundOpacity: 100,
           borderRadius: 6,
-          paddingY: 32,
+          paddingY: 16,
+        },
+      },
+      {
+        id: 'home-flash-03',
+        type: 'flash_offers',
+        name: 'SuperOfertas & Cupons',
+        subtitle: 'Ofertas relâmpago e cupom de boas-vindas',
+        ctaLabel: 'Ver mais',
+        visible: true,
+        width: '100%',
+        style: {
+          backgroundColor: '#FFFFFF',
+          textColor: '#171717',
+          backgroundOpacity: 100,
+          borderRadius: 6,
+          paddingY: 20,
         },
       },
       {

@@ -91,6 +91,8 @@ CREATE TABLE IF NOT EXISTS product_variants (
   size TEXT NOT NULL,
   price_cents INTEGER NOT NULL CHECK (price_cents >= 0),
   promo_price_cents INTEGER,
+  cost_price_cents INTEGER,
+  min_sale_price_cents INTEGER,
   barcode TEXT NOT NULL DEFAULT '',
   weight_grams INTEGER NOT NULL DEFAULT 350,
   height_cm INTEGER NOT NULL DEFAULT 5,
@@ -99,6 +101,9 @@ CREATE TABLE IF NOT EXISTS product_variants (
   is_active BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE product_variants ADD COLUMN IF NOT EXISTS cost_price_cents INTEGER;
+ALTER TABLE product_variants ADD COLUMN IF NOT EXISTS min_sale_price_cents INTEGER;
 
 CREATE TABLE IF NOT EXISTS product_images (
   id TEXT PRIMARY KEY,
@@ -142,9 +147,14 @@ CREATE TABLE IF NOT EXISTS coupons (
   per_user_limit INTEGER NOT NULL DEFAULT 1,
   starts_at TIMESTAMPTZ,
   expires_at TIMESTAMPTZ,
+  allow_with_promo BOOLEAN NOT NULL DEFAULT FALSE,
+  allow_in_live BOOLEAN NOT NULL DEFAULT FALSE,
   is_active BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE coupons ADD COLUMN IF NOT EXISTS allow_with_promo BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE coupons ADD COLUMN IF NOT EXISTS allow_in_live BOOLEAN NOT NULL DEFAULT FALSE;
 
 CREATE TABLE IF NOT EXISTS orders (
   id TEXT PRIMARY KEY,
@@ -162,10 +172,13 @@ CREATE TABLE IF NOT EXISTS orders (
   coupon_id TEXT,
   shipping_service TEXT NOT NULL DEFAULT 'standard',
   shipping_address JSONB NOT NULL,
+  pricing_snapshot JSONB,
   idempotency_key TEXT UNIQUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS pricing_snapshot JSONB;
 
 CREATE TABLE IF NOT EXISTS order_items (
   id TEXT PRIMARY KEY,
@@ -247,16 +260,27 @@ CREATE TABLE IF NOT EXISTS live_sessions (
   youtube_video_id TEXT NOT NULL,
   youtube_url TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'LIVE',
+  playback_mode TEXT NOT NULL DEFAULT 'LIVE_MANUAL',
   active_product_id TEXT,
   active_variant_id TEXT,
+  active_scene_id TEXT,
   flash_discount_percent INTEGER NOT NULL DEFAULT 20,
   pinned_message TEXT NOT NULL DEFAULT '',
+  storyboard JSONB NOT NULL DEFAULT '[]'::jsonb,
+  quick_replies JSONB NOT NULL DEFAULT '[]'::jsonb,
+  timeline_started_at TIMESTAMPTZ,
   viewer_count INTEGER NOT NULL DEFAULT 0,
   like_count INTEGER NOT NULL DEFAULT 0,
   highlighted_at TIMESTAMPTZ,
   started_at TIMESTAMPTZ,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE live_sessions ADD COLUMN IF NOT EXISTS playback_mode TEXT NOT NULL DEFAULT 'LIVE_MANUAL';
+ALTER TABLE live_sessions ADD COLUMN IF NOT EXISTS active_scene_id TEXT;
+ALTER TABLE live_sessions ADD COLUMN IF NOT EXISTS storyboard JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE live_sessions ADD COLUMN IF NOT EXISTS quick_replies JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE live_sessions ADD COLUMN IF NOT EXISTS timeline_started_at TIMESTAMPTZ;
 
 CREATE TABLE IF NOT EXISTS live_chat_messages (
   id TEXT PRIMARY KEY,

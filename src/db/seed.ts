@@ -26,6 +26,51 @@ import {
   StoreSettingsConfig,
 } from './schema.ts';
 import { createDefaultStudioLayout } from '../shared/domain/studio.ts';
+import {
+  DEFAULT_LIVE_QUICK_REPLIES,
+  type LiveStoryboardScene,
+} from '../shared/domain/liveStoryboard.ts';
+import { DEFAULT_PRICING_PROTECTION } from '../shared/domain/pricingAudit.ts';
+
+const DEFAULT_LIVE_STORYBOARD: LiveStoryboardScene[] = [
+  {
+    id: 'scene-1',
+    title: 'Abertura • Linho Areia Natural',
+    productId: 'prod-1',
+    variantId: 'var-prod-1-1',
+    discountPercent: 20,
+    startSeconds: 0,
+    pinnedMessage: 'ABERTURA: Vestido Midi Linho Puro com 20% OFF exclusivo na Live!',
+    hostNote: 'Mostrar detalhe da fenda lateral e caimento do linho europeu.',
+  },
+  {
+    id: 'scene-2',
+    title: 'Bloco 2 • Alfaiataria Preta Wide Leg',
+    productId: 'prod-3',
+    discountPercent: 25,
+    startSeconds: 45,
+    pinnedMessage: 'OFERTA RELÂMPAGO (00:45): Calça Alfaiataria Preta com 25% OFF!',
+    hostNote: 'Demonstrar cintura alta e pregas frontais sem marcar.',
+  },
+  {
+    id: 'scene-3',
+    title: 'Bloco 3 • Seda Verde Esmeralda',
+    productId: 'prod-13',
+    discountPercent: 18,
+    startSeconds: 90,
+    pinnedMessage: 'NO AR (01:30): Vestido Longo Esmeralda — Poucas unidades!',
+    hostNote: 'Destacar movimento da seda fluida em eventos noturnos.',
+  },
+  {
+    id: 'scene-4',
+    title: 'Fechamento • Bolsa Tote Caramelo',
+    productId: 'prod-17',
+    discountPercent: 22,
+    startSeconds: 135,
+    pinnedMessage: 'FECHAMENTO ESPECIAL: Bolsa Tote Couro Caramelo com 22% OFF!',
+    hostNote: 'Mostrar ferragens douradas e espaço interno.',
+  },
+];
 
 const IMG_HERO_COLLECTION = '/src/assets/images/searchy_hero_collection_1796440651830.jpg';
 const IMG_VESTIDO_LINHO = '/src/assets/images/product_vestido_linho_1796440652245.jpg';
@@ -152,6 +197,45 @@ async function ensureBrandAndStudioSynced(): Promise<void> {
         })
         .onConflictDoNothing();
     });
+  } else {
+    const [existingHome] = await db
+      .select()
+      .from(siteLayouts)
+      .where(eq(siteLayouts.pageSlug, 'home'))
+      .limit(1);
+
+    if (existingHome) {
+      const flashDefault = createDefaultStudioLayout().components.find(
+        (c) => c.type === 'flash_offers'
+      );
+      const injectFlashIfMissing = (state: any) => {
+        if (!state || !Array.isArray(state.components) || !flashDefault) {
+          return { state, changed: false };
+        }
+        const alreadyHas = state.components.some((c: any) => c.type === 'flash_offers');
+        if (alreadyHas) return { state, changed: false };
+
+        const nextComps = [...state.components];
+        const catIdx = nextComps.findIndex((c: any) => c.type === 'categories');
+        const heroIdx = nextComps.findIndex((c: any) => c.type === 'hero_banner');
+        const insertAt = catIdx >= 0 ? catIdx + 1 : heroIdx >= 0 ? heroIdx + 1 : 0;
+        nextComps.splice(insertAt, 0, flashDefault);
+        return { state: { ...state, components: nextComps }, changed: true };
+      };
+
+      const draftRes = injectFlashIfMissing(existingHome.draftState);
+      const pubRes = injectFlashIfMissing(existingHome.publishedState);
+      if (draftRes.changed || pubRes.changed) {
+        await db
+          .update(siteLayouts)
+          .set({
+            draftState: draftRes.state,
+            publishedState: pubRes.state,
+            updatedAt: new Date(),
+          })
+          .where(eq(siteLayouts.id, existingHome.id));
+      }
+    }
   }
 
   // Sincronização idempotente de referências de marca já gravadas no PGlite em disco
@@ -209,11 +293,32 @@ async function ensureBrandAndStudioSynced(): Promise<void> {
       changed = true;
     }
 
+    if (!nextConfig.pricingProtection) {
+      nextConfig = {
+        ...nextConfig,
+        pricingProtection: { ...DEFAULT_PRICING_PROTECTION },
+      };
+      changed = true;
+    }
+
     if (changed) {
       await db
         .update(storeSettings)
         .set({ config: nextConfig, updatedAt: new Date() })
         .where(eq(storeSettings.id, 'settings-main'));
+    }
+  }
+
+  // Backfill idempotente de custo de compra em SKUs antigos que ainda estiverem NULL
+  const allVarsCostCheck = await db.select().from(productVariants);
+  for (const v of allVarsCostCheck) {
+    if (v.costPriceCents === null || v.costPriceCents === undefined) {
+      const ratio = v.productId === 'prod-2' ? 0.65 : 0.48;
+      const estimatedCost = Math.round((v.priceCents * ratio) / 100) * 100;
+      await db
+        .update(productVariants)
+        .set({ costPriceCents: estimatedCost })
+        .where(eq(productVariants.id, v.id));
     }
   }
 
@@ -554,6 +659,34 @@ async function ensureBrandAndStudioSynced(): Promise<void> {
       }
     }
     await db.insert(editorialPosts).values(seedLookbookPosts).onConflictDoNothing();
+  }
+
+  // Migração idempotente do vídeo padrão de teste e Storyboard inicial da Live
+  const [liveMainRow] = await db
+    .select()
+    .from(liveSessions)
+    .where(eq(liveSessions.id, 'live-main-1'))
+    .limit(1);
+  if (liveMainRow) {
+    const livePatch: Partial<typeof liveSessions.$inferInsert> = {};
+    if (liveMainRow.youtubeVideoId === 'dQw4w9WgXcQ') {
+      livePatch.youtubeVideoId = '5D0i7mtlqLs';
+      livePatch.youtubeUrl = 'https://www.youtube.com/watch?v=5D0i7mtlqLs';
+    }
+    if (!Array.isArray(liveMainRow.storyboard) || liveMainRow.storyboard.length === 0) {
+      livePatch.storyboard = DEFAULT_LIVE_STORYBOARD;
+      livePatch.activeSceneId = liveMainRow.activeSceneId || 'scene-1';
+    }
+    if (!Array.isArray(liveMainRow.quickReplies) || liveMainRow.quickReplies.length === 0) {
+      livePatch.quickReplies = DEFAULT_LIVE_QUICK_REPLIES;
+    }
+    if (Object.keys(livePatch).length > 0) {
+      livePatch.updatedAt = new Date();
+      await db
+        .update(liveSessions)
+        .set(livePatch)
+        .where(eq(liveSessions.id, 'live-main-1'));
+    }
   }
 
   // Enriquecimento idempotente do catálogo: novas peças distintas (prod-13..prod-17), categoria Bolsas (cat-6) e fotos exclusivas
@@ -1047,6 +1180,7 @@ async function runSeed(): Promise<void> {
         isActive: true,
       },
     ],
+    pricingProtection: { ...DEFAULT_PRICING_PROTECTION },
   };
 
   await db.transaction(async (tx) => {
@@ -1066,13 +1200,18 @@ async function runSeed(): Promise<void> {
         title: 'Live Especial • Coleção Searchy em Linho & Alfaiataria',
         description:
           'Apresentação exclusiva by Edson Grubert. Descontos relâmpago ao vivo com frete grátis!',
-        youtubeVideoId: 'dQw4w9WgXcQ',
-        youtubeUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+        youtubeVideoId: '5D0i7mtlqLs',
+        youtubeUrl: 'https://www.youtube.com/watch?v=5D0i7mtlqLs',
         status: 'LIVE',
+        playbackMode: 'LIVE_MANUAL',
         activeProductId: 'prod-1',
         activeVariantId: 'var-prod-1-1',
+        activeSceneId: 'scene-1',
         flashDiscountPercent: 20,
         pinnedMessage: 'OFERTA NO AR: Use o cupom LIVE20 para 20% OFF extra + Frete Grátis!',
+        storyboard: DEFAULT_LIVE_STORYBOARD,
+        quickReplies: DEFAULT_LIVE_QUICK_REPLIES,
+        timelineStartedAt: now,
         viewerCount: 148,
         likeCount: 842,
         highlightedAt: now,
@@ -1529,6 +1668,9 @@ async function runSeed(): Promise<void> {
           const sku = `${slug.slice(0, 3).toUpperCase()}-${color.name.slice(0, 3).toUpperCase()}-${size}-${idx}`;
           const totalQty = stockFn(size);
 
+          const estimatedCostCents =
+            Math.round((basePriceCents * (prodId === 'prod-2' ? 0.65 : 0.48)) / 100) * 100;
+
           variantRows.push({
             id: variantId,
             productId: prodId,
@@ -1538,6 +1680,8 @@ async function runSeed(): Promise<void> {
             size,
             priceCents: basePriceCents,
             promoPriceCents,
+            costPriceCents: estimatedCostCents,
+            minSalePriceCents: null,
             barcode: `78900011${idx}9`,
             weightGrams: 350,
             heightCm: 4,

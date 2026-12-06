@@ -144,6 +144,8 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({
         items: items.map(it => ({
           variantId: it.variantId,
           quantity: it.quantity,
+          fromLive: Boolean(it.fromLive),
+          liveSceneId: it.liveSceneId ?? null,
         })),
         shippingAddress: {
           recipientName: form.recipientName,

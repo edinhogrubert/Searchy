@@ -545,21 +545,59 @@ export const SearchyStudioView: React.FC<SearchyStudioViewProps> = ({
                       {idx + 1}
                     </span>
 
-                    {!comp.visible && (
-                      <span className="absolute top-2.5 right-2.5 text-[10px] font-medium bg-[#171717] text-[#F8F6F1] px-2 py-0.5 rounded-xs">
-                        Oculto
-                      </span>
-                    )}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        commitDraftChange((prev) => ({
+                          ...prev,
+                          components: prev.components.map((c) =>
+                            c.id === comp.id ? { ...c, visible: !c.visible } : c
+                          ),
+                        }));
+                      }}
+                      title={comp.visible ? 'Ocultar esta div na loja' : 'Mostrar esta div na loja'}
+                      className={`absolute top-2.5 right-2.5 text-[10px] font-semibold px-2 py-0.5 rounded-xs flex items-center gap-1 cursor-pointer border transition-colors ${
+                        comp.visible
+                          ? 'bg-white/90 text-[#171717] border-black/15 hover:bg-white'
+                          : 'bg-[#171717] text-[#F8F6F1] border-[#171717]'
+                      }`}
+                    >
+                      {comp.visible ? (
+                        <>
+                          <Eye className="w-3 h-3" />
+                          <span>Ocultar</span>
+                        </>
+                      ) : (
+                        <>
+                          <EyeOff className="w-3 h-3" />
+                          <span>Oculto</span>
+                        </>
+                      )}
+                    </button>
 
                     {/* Schematic Block Preview matching Layout Studio */}
-                    <div className="pt-5 pb-1 flex flex-col items-center justify-center text-center min-h-[118px]">
+                    <div className="pt-5 pb-1 flex flex-col items-center justify-center text-center min-h-[112px]">
                       {comp.type === 'categories' && (
-                        <div className="flex items-center justify-center gap-2.5 mb-3">
-                          {[0, 1, 2].map((dot) => (
+                        <div className="flex items-center justify-center gap-2 mb-2.5">
+                          {[0, 1, 2, 3, 4].map((dot) => (
                             <span
                               key={dot}
-                              className="w-8 h-8 rounded-full border border-current/20"
-                              style={{ backgroundColor: 'rgba(255,255,255,0.22)' }}
+                              className="w-7 h-7 rounded-full border border-current/25"
+                              style={{ backgroundColor: 'rgba(255,255,255,0.3)' }}
+                            />
+                          ))}
+                        </div>
+                      )}
+
+                      {comp.type === 'flash_offers' && (
+                        <div className="flex items-center justify-center gap-1.5 mb-2.5">
+                          <span className="w-8 h-10 rounded-xs border border-[#EE4D2D]/60 bg-[#EE4D2D]/20" />
+                          {[0, 1, 2].map((rect) => (
+                            <span
+                              key={rect}
+                              className="w-7 h-10 rounded-xs border border-current/20"
+                              style={{ backgroundColor: 'rgba(255,255,255,0.28)' }}
                             />
                           ))}
                         </div>
@@ -754,13 +792,23 @@ export const SearchyStudioView: React.FC<SearchyStudioViewProps> = ({
                                 ),
                               }));
                             }}
-                            title={comp.visible ? 'Ocultar na loja' : 'Mostrar na loja'}
-                            className="p-1.5 rounded-full border border-zinc-200 bg-white hover:bg-zinc-100 cursor-pointer"
+                            title={comp.visible ? 'Ocultar div na loja' : 'Exibir div na loja'}
+                            className={`px-2 py-1 rounded-full border text-[10px] font-semibold flex items-center gap-1 cursor-pointer transition-colors ${
+                              comp.visible
+                                ? 'border-zinc-200 bg-white text-[#171717] hover:bg-zinc-100'
+                                : 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                            }`}
                           >
                             {comp.visible ? (
-                              <Eye className="w-3 h-3 text-[#171717]" />
+                              <>
+                                <Eye className="w-3 h-3" />
+                                <span className="hidden sm:inline">Ocultar</span>
+                              </>
                             ) : (
-                              <EyeOff className="w-3 h-3 text-zinc-400" />
+                              <>
+                                <EyeOff className="w-3 h-3" />
+                                <span className="hidden sm:inline">Oculto</span>
+                              </>
                             )}
                           </button>
                           <button

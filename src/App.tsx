@@ -4,6 +4,7 @@ import { MobileAppHeader, VisualSearchRequestPayload } from './ui/components/Mob
 import { MobileBottomNav, MobileTab } from './ui/components/MobileBottomNav.tsx';
 import { CategoryStories } from './ui/components/CategoryStories.tsx';
 import { FlashSaleSection } from './ui/components/FlashSaleSection.tsx';
+import { SuperOfertasBanner, QuickDiscoveryFilter } from './ui/components/SuperOfertasBanner.tsx';
 import { MobileProductCard } from './ui/components/MobileProductCard.tsx';
 import { ProductDetailPage } from './ui/components/ProductDetailPage.tsx';
 import { CartView } from './ui/components/CartView.tsx';
@@ -37,6 +38,7 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+  const [quickFilter, setQuickFilter] = useState<QuickDiscoveryFilter>('para-voce');
   const [searchQuery, setSearchQuery] = useState('');
   const [searchMode, setSearchMode] = useState<
     'catalog' | 'semantic' | 'keyword_fallback' | 'visual' | 'fallback'
@@ -53,6 +55,8 @@ export default function App() {
 
   // Views Dedicadas
   const [selectedProductSlug, setSelectedProductSlug] = useState<string | null>(null);
+  const [deepLinkedLiveProductSlug, setDeepLinkedLiveProductSlug] = useState<string | null>(null);
+  const [deepLinkedLiveSceneId, setDeepLinkedLiveSceneId] = useState<string | null>(null);
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
   const [isOrdersOpen, setIsOrdersOpen] = useState(false);
@@ -72,8 +76,8 @@ export default function App() {
   });
 
   // Cupons e Frete
-  const [couponCode, setCouponCode] = useState('PRIMEIRACOMPRA');
-  const [discountCents, setDiscountCents] = useState(4000);
+  const [couponCode, setCouponCode] = useState('');
+  const [discountCents, setDiscountCents] = useState(0);
   const [shippingCents, setShippingCents] = useState(0);
   const [shippingService, setShippingService] = useState('standard');
   const [shippingOptions, setShippingOptions] = useState<any[]>([]);
@@ -86,24 +90,40 @@ export default function App() {
     }
   }, [cartItems]);
 
-  // Sincronizar URL para Página Normal de Produto
+  // Sincronizar URL para Produto e Deep Links da Live (?tab=live&produto=...&cena=...&cupom=...)
   useEffect(() => {
-    const handlePopState = (e: PopStateEvent) => {
-      if (e.state && e.state.productSlug) {
-        setSelectedProductSlug(e.state.productSlug);
+    const syncFromUrl = (popStateData?: any) => {
+      const params = new URLSearchParams(window.location.search);
+      const tabParam = params.get('tab');
+      const prodParam = params.get('produto');
+      const cenaParam = params.get('cena');
+      const cupomParam = params.get('cupom');
+
+      if (cupomParam && cupomParam.trim()) {
+        setCouponCode(cupomParam.trim().toUpperCase());
+      }
+
+      if (tabParam === 'live') {
+        setActiveTab('live');
+        setSelectedProductSlug(null);
+        setDeepLinkedLiveProductSlug(prodParam);
+        setDeepLinkedLiveSceneId(cenaParam);
+        return;
+      }
+
+      if (popStateData && popStateData.productSlug) {
+        setSelectedProductSlug(popStateData.productSlug);
       } else {
-        const params = new URLSearchParams(window.location.search);
-        setSelectedProductSlug(params.get('produto'));
+        setSelectedProductSlug(prodParam);
       }
     };
 
-    window.addEventListener('popstate', handlePopState);
+    const handlePopState = (e: PopStateEvent) => {
+      syncFromUrl(e.state);
+    };
 
-    const initialParams = new URLSearchParams(window.location.search);
-    const initialSlug = initialParams.get('produto');
-    if (initialSlug) {
-      setSelectedProductSlug(initialSlug);
-    }
+    window.addEventListener('popstate', handlePopState);
+    syncFromUrl();
 
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
@@ -325,12 +345,27 @@ export default function App() {
   };
 
   const handleApplyCoupon = async (code: string): Promise<boolean> => {
+    const clean = code.trim().toUpperCase();
+    if (!clean) {
+      setCouponCode('');
+      setDiscountCents(0);
+      return false;
+    }
     const subtotal = cartItems.reduce((acc, it) => acc + it.unitPriceCents * it.quantity, 0);
     try {
       const res = await fetch('/api/v1/coupons/validate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code, subtotalCents: subtotal }),
+        body: JSON.stringify({
+          code: clean,
+          subtotalCents: subtotal,
+          items: cartItems.map(it => ({
+            variantId: it.variantId,
+            quantity: it.quantity,
+            fromLive: Boolean(it.fromLive),
+            liveSceneId: it.liveSceneId ?? null,
+          })),
+        }),
       });
       const data = await res.json();
       if (data.success && data.data?.valid) {
@@ -338,11 +373,47 @@ export default function App() {
         setDiscountCents(data.data.discountCents);
         return true;
       }
+      setDiscountCents(0);
       return false;
     } catch {
       return false;
     }
   };
+
+  useEffect(() => {
+    if (!couponCode) {
+      if (discountCents !== 0) setDiscountCents(0);
+      return;
+    }
+    if (cartItems.length === 0) {
+      setDiscountCents(0);
+      return;
+    }
+    const subtotal = cartItems.reduce((acc, it) => acc + it.unitPriceCents * it.quantity, 0);
+    fetch('/api/v1/coupons/validate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        code: couponCode,
+        subtotalCents: subtotal,
+        items: cartItems.map(it => ({
+          variantId: it.variantId,
+          quantity: it.quantity,
+          fromLive: Boolean(it.fromLive),
+          liveSceneId: it.liveSceneId ?? null,
+        })),
+      }),
+    })
+      .then(r => r.json())
+      .then(data => {
+        if (data.success && data.data?.valid) {
+          setDiscountCents(data.data.discountCents);
+        } else {
+          setDiscountCents(0);
+        }
+      })
+      .catch(() => {});
+  }, [cartItems, couponCode]);
 
   const handleCalculateShipping = async (zipCode: string) => {
     const subtotal = cartItems.reduce((acc, it) => acc + it.unitPriceCents * it.quantity, 0);
@@ -461,13 +532,27 @@ export default function App() {
         <OrdersView onClose={() => setIsOrdersOpen(false)} />
       ) : activeTab === 'live' ? (
         <LiveCommerceView
-          onClose={() => setActiveTab('store')}
+          onClose={() => {
+            setActiveTab('store');
+            setDeepLinkedLiveProductSlug(null);
+            setDeepLinkedLiveSceneId(null);
+            const params = new URLSearchParams(window.location.search);
+            if (params.get('tab') === 'live') {
+              params.delete('tab');
+              params.delete('cena');
+              params.delete('produto');
+              const q = params.toString() ? `?${params.toString()}` : window.location.pathname;
+              window.history.replaceState({}, '', q);
+            }
+          }}
           onAddToCart={handleAddToCart}
           onBuyNow={handleBuyNow}
           onOpenProduct={(slug) => handleOpenProduct(slug)}
           storeSettings={storeSettings}
           cartCount={cartTotalItems}
           onOpenCart={() => setIsCartOpen(true)}
+          deepLinkedProductSlug={deepLinkedLiveProductSlug}
+          deepLinkedSceneId={deepLinkedLiveSceneId}
         />
       ) : isCartOpen || activeTab === 'cart' ? (
         <CartView
@@ -537,8 +622,8 @@ export default function App() {
 
           <main className="flex-1 pb-16 md:pb-0">
             {activeTab === 'store' && (
-              <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 sm:pt-6 pb-12">
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+              <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 pt-3 sm:pt-4 pb-10">
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch">
                   {studioLayout.components
                     .filter((comp) => comp.visible)
                     .map((comp: StudioComponentConfig) => {
@@ -604,8 +689,8 @@ export default function App() {
                               )}
                             </div>
 
-                            <div className="px-6 py-8 sm:py-10 text-center">
-                              <p className="text-[11px] uppercase tracking-[0.26em] opacity-80 font-medium mb-2">
+                            <div className="px-4 py-3.5 sm:py-4 text-center">
+                              <p className="text-[10px] sm:text-[11px] uppercase tracking-[0.22em] opacity-80 font-medium mb-0.5">
                                 {storeSettings?.storeName || 'SEARCHY'} ·{' '}
                                 {storeSettings?.storeSubtitle || 'by Edson Grubert'}
                               </p>
@@ -614,23 +699,23 @@ export default function App() {
                                 style={{
                                   ...headingFontStyle,
                                   fontSize: 'var(--text-hero)',
-                                  lineHeight: 1.12,
+                                  lineHeight: 1.08,
                                 }}
                               >
                                 {comp.subtitle || 'Essência em cada detalhe.'}
                               </h1>
-                              <p className="text-xs sm:text-sm opacity-80 mt-2.5 max-w-lg mx-auto">
+                              <p className="text-xs opacity-80 mt-1 max-w-lg mx-auto">
                                 {storeSettings?.storeTagline ||
                                   'Design autoral by Edson Grubert. Elegância que permanece.'}
                               </p>
-                              <div className="mt-5">
+                              <div className="mt-2.5">
                                 <button
                                   type="button"
                                   onClick={() => {
                                     setSelectedCategory(null);
                                     scrollToCatalog();
                                   }}
-                                  className="inline-flex items-center gap-2 px-6 py-2.5 text-xs font-medium tracking-wider uppercase border border-current rounded-sm hover:opacity-80 transition-opacity cursor-pointer"
+                                  className="inline-flex items-center gap-1.5 px-5 py-2 text-xs font-medium tracking-wider uppercase border border-current rounded-sm hover:opacity-80 transition-opacity cursor-pointer"
                                 >
                                   <span>{comp.ctaLabel || 'Conheça a coleção'}</span>
                                   <ArrowRight className="w-3.5 h-3.5" />
@@ -655,6 +740,32 @@ export default function App() {
                                 scrollToCatalog();
                               }}
                               categories={categories}
+                            />
+                          </div>
+                        );
+                      }
+
+                      if (comp.type === 'flash_offers') {
+                        return (
+                          <div
+                            key={comp.id}
+                            className={`${colSpanClass} border border-[var(--searchy-border)] overflow-hidden`}
+                            style={blockStyle}
+                          >
+                            <SuperOfertasBanner
+                              products={products}
+                              onSelectProduct={(slug) => handleOpenProduct(slug)}
+                              onApplyCoupon={handleApplyCoupon}
+                              activeQuickFilter={quickFilter}
+                              onSelectQuickFilter={(filter) => {
+                                setQuickFilter(filter);
+                                scrollToCatalog();
+                              }}
+                              onViewMore={() => {
+                                setQuickFilter('desconto');
+                                scrollToCatalog();
+                              }}
+                              ctaLabel={comp.ctaLabel || 'Ver mais'}
                             />
                           </div>
                         );
@@ -954,13 +1065,30 @@ export default function App() {
                             </div>
                           ) : (
                             <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6">
-                              {products.map((product) => (
-                                <MobileProductCard
-                                  key={product.id}
-                                  product={product}
-                                  onSelect={(slug) => handleOpenProduct(slug)}
-                                />
-                              ))}
+                              {[...products]
+                                .sort((a, b) => {
+                                  if (quickFilter === 'desconto') {
+                                    const da = (a.maxPriceCents || 0) - (a.minPriceCents || 0);
+                                    const db = (b.maxPriceCents || 0) - (b.minPriceCents || 0);
+                                    return db - da;
+                                  }
+                                  if (quickFilter === 'novidades') {
+                                    return String(b.createdAt || '').localeCompare(
+                                      String(a.createdAt || '')
+                                    );
+                                  }
+                                  if (quickFilter === 'mais-vendidos') {
+                                    return (a.minPriceCents || 0) - (b.minPriceCents || 0);
+                                  }
+                                  return 0;
+                                })
+                                .map((product) => (
+                                  <MobileProductCard
+                                    key={product.id}
+                                    product={product}
+                                    onSelect={(slug) => handleOpenProduct(slug)}
+                                  />
+                                ))}
                             </div>
                           )}
                         </section>

@@ -1,4 +1,25 @@
 import type { EmbeddingConfig } from '../shared/domain/embeddingConfig.ts';
+import type {
+  LivePlaybackMode,
+  LiveQuickReply,
+  LiveStoryboardEnrichedScene,
+  LiveStoryboardScene,
+} from '../shared/domain/liveStoryboard.ts';
+import type {
+  PricingAuditFinding,
+  PricingAuditReport,
+  PricingProtectionConfig,
+} from '../shared/domain/pricingAudit.ts';
+
+export type {
+  LivePlaybackMode,
+  LiveQuickReply,
+  LiveStoryboardEnrichedScene,
+  LiveStoryboardScene,
+  PricingAuditFinding,
+  PricingAuditReport,
+  PricingProtectionConfig,
+};
 
 export interface ProductVariant {
   id: string;
@@ -9,6 +30,8 @@ export interface ProductVariant {
   size: string;
   priceCents: number;
   promoPriceCents: number | null;
+  costPriceCents?: number | null;
+  minSalePriceCents?: number | null;
   priceFormatted: string;
   promoPriceFormatted: string | null;
   availableStock: number;
@@ -88,6 +111,8 @@ export interface PublicCoupon {
   discountValue: number;
   minOrderCents: number;
   minOrderFormatted: string;
+  allowWithPromo?: boolean;
+  allowInLive?: boolean;
   expiresAt: string | null;
 }
 
@@ -140,6 +165,7 @@ export interface StoreSettings {
     visualSearchEnabled: boolean;
     recommendationsEnabled: boolean;
   };
+  pricingProtection?: PricingProtectionConfig;
 }
 
 export interface CategoryItem {
@@ -165,6 +191,8 @@ export interface CartItem {
   unitPriceCents: number;
   quantity: number;
   maxStock: number;
+  fromLive?: boolean;
+  liveSceneId?: string | null;
 }
 
 export interface LiveChatMessage {
@@ -206,6 +234,27 @@ export interface LiveActiveProduct {
   variants: LiveActiveProductVariant[];
 }
 
+export interface LiveSaleRecord {
+  orderId: string;
+  displayId: string;
+  customerName: string;
+  customerPhone?: string;
+  customerEmail?: string;
+  orderStatus: string;
+  paymentStatus: string;
+  paymentMethod: string;
+  totalCents: number;
+  totalFormatted: string;
+  createdAt: string;
+  items: {
+    productName: string;
+    size: string;
+    colorName: string;
+    quantity: number;
+    totalFormatted: string;
+  }[];
+}
+
 export interface LiveSessionData {
   id: string;
   title: string;
@@ -213,10 +262,17 @@ export interface LiveSessionData {
   youtubeVideoId: string;
   youtubeUrl: string;
   status: 'LIVE' | 'UPCOMING' | 'ENDED';
+  playbackMode: LivePlaybackMode;
   activeProductId: string | null;
   activeVariantId?: string | null;
+  activeSceneId?: string | null;
   flashDiscountPercent: number;
   pinnedMessage: string;
+  storyboard: LiveStoryboardScene[];
+  enrichedStoryboard?: LiveStoryboardEnrichedScene[];
+  quickReplies: LiveQuickReply[];
+  timelineStartedAt?: string | null;
+  serverElapsedSeconds?: number;
   viewerCount: number;
   likeCount: number;
   highlightedAt: string | null;

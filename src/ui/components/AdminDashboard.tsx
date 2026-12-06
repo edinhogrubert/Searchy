@@ -19,10 +19,7 @@ import {
   Phone,
   FileText,
   Sparkles,
-  Tv,
   Radio,
-  Send,
-  Zap,
   Users,
   Shield,
   Lock,
@@ -35,6 +32,7 @@ import {
   ArrowDown,
   Camera,
   Activity,
+  ShieldAlert,
 } from 'lucide-react';
 import { formatBRL } from '../../shared/domain/money.ts';
 import {
@@ -42,6 +40,7 @@ import {
   HeroBanner,
   CategoryItem,
   EmbeddingCoverageStats,
+  PricingAuditReport,
 } from '../types.ts';
 import { useAuth, AuthRole } from '../context/AuthContext.tsx';
 import { SearchyStudioView } from './SearchyStudioView.tsx';
@@ -49,6 +48,8 @@ import { MediaLibraryView, MediaPickerModal } from './MediaLibraryView.tsx';
 import { LookbookManagerView } from './LookbookManagerView.tsx';
 import { EmbeddingAdminPanel } from './EmbeddingAdminPanel.tsx';
 import { UsageEstimatorPanel } from './UsageEstimatorPanel.tsx';
+import { LiveDirectorPanel } from './LiveDirectorPanel.tsx';
+import { PricingAuditPanel } from './PricingAuditPanel.tsx';
 
 interface AdminDashboardProps {
   onClose: () => void;
@@ -59,6 +60,7 @@ type AdminTab =
   | 'studio'
   | 'settings'
   | 'products'
+  | 'pricing_audit'
   | 'embeddings'
   | 'usage'
   | 'categories'
@@ -102,13 +104,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onClose, onStore
   const [ordersSubTab, setOrdersSubTab] = useState<'orders' | 'returns'>('orders');
   const [dashboardMetrics, setDashboardMetrics] = useState<any | null>(null);
   const [liveSession, setLiveSession] = useState<any | null>(null);
-  const [hostChatMessage, setHostChatMessage] = useState('');
-  const [customLiveDiscount, setCustomLiveDiscount] = useState<number>(20);
 
   const [productSearch, setProductSearch] = useState('');
   const [productCategoryFilter, setProductCategoryFilter] = useState<string>('all');
   const [embeddingStats, setEmbeddingStats] = useState<EmbeddingCoverageStats | null>(null);
   const [reindexingEmbeddings, setReindexingEmbeddings] = useState(false);
+  const [pricingAuditSummary, setPricingAuditSummary] = useState<PricingAuditReport['summary'] | null>(null);
+  const [preAuditAlert, setPreAuditAlert] = useState<PricingAuditReport | null>(null);
 
   const [editingProduct, setEditingProduct] = useState<any | null>(null);
   const [editingCategory, setEditingCategory] = useState<any | null>(null);
@@ -158,6 +160,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onClose, onStore
         resAudits,
         resMovements,
         resEmbStatus,
+        resPricingAudit,
       ] = await Promise.all([
         authFetch('/api/v1/store-settings').then(r => r.json()),
         authFetch('/api/v1/admin/products').then(r => r.json()),
@@ -171,6 +174,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onClose, onStore
         isOwner ? authFetch('/api/v1/admin/audit-logs').then(r => r.json()) : Promise.resolve({ success: false }),
         authFetch('/api/v1/admin/inventory/movements').then(r => r.json()),
         authFetch('/api/v1/admin/embeddings/status').then(r => r.json()),
+        authFetch('/api/v1/admin/pricing-audit').then(r => r.json()),
       ]);
 
       if (resSettings.success) setSettings(resSettings.data);
@@ -184,11 +188,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onClose, onStore
       if (resAudits.success) setAuditLogsList(resAudits.data);
       if (resMovements.success) setInventoryMovements(resMovements.data || []);
       if (resEmbStatus.success) setEmbeddingStats(resEmbStatus.data);
+      if (resPricingAudit.success && resPricingAudit.data?.summary) {
+        setPricingAuditSummary(resPricingAudit.data.summary);
+      }
       if (resLive.success) {
         setLiveSession(resLive.data);
-        if (resLive.data.flashDiscountPercent) {
-          setCustomLiveDiscount(resLive.data.flashDiscountPercent);
-        }
       }
     } catch (err) {
       console.error('Erro ao carregar dados administrativos:', err);
@@ -241,113 +245,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onClose, onStore
     }
   };
 
-  const handleUpdateLiveSettings = async (updates: any) => {
+  const refreshLiveSession = async () => {
     try {
-      const res = await authFetch('/api/v1/admin/live/session', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(updates),
-      });
-      const data = await res.json();
-      if (data.success) {
-        setLiveSession(data.data);
-        showNotification('Configurações da Live atualizadas com sucesso!');
-        if (onStoreUpdated) onStoreUpdated();
-      } else {
-        showNotification(data.error?.message || 'Sem permissão.', 'error');
-      }
-    } catch {
-      showNotification('Erro ao salvar configurações da live', 'error');
-    }
-  };
-
-  const handleHighlightProduct = async (productId: string) => {
-    try {
-      const res = await authFetch('/api/v1/admin/live/highlight', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          productId,
-          flashDiscountPercent: customLiveDiscount,
-          pinnedMessage: `OFERTA NO AR: ${customLiveDiscount}% OFF exclusivo nesta live!`,
-        }),
-      });
-      const data = await res.json();
-      if (data.success) {
-        setLiveSession(data.data);
-        showNotification('OFERTA DISPARADA EM TEMPO REAL PARA TODOS OS CLIENTES!');
-      } else {
-        showNotification(data.error?.message || 'Sem permissão.', 'error');
-      }
-    } catch {
-      showNotification('Erro ao disparar oferta ao vivo', 'error');
-    }
-  };
-
-  const handleClearHighlight = async () => {
-    try {
-      const res = await authFetch('/api/v1/admin/live/clear-highlight', { method: 'POST' });
-      const data = await res.json();
-      if (data.success) {
-        setLiveSession(data.data);
-        showNotification('Destaque da live pausado com sucesso.');
-      }
-    } catch {
-      showNotification('Erro ao pausar oferta', 'error');
-    }
-  };
-
-  const handleSendHostChatMessage = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!hostChatMessage.trim()) return;
-    try {
-      await authFetch('/api/v1/live/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          userName: user?.name || 'Edson Grubert (Apresentador)',
-          message: hostChatMessage.trim(),
-          isHost: true,
-        }),
-      });
-      setHostChatMessage('');
-      const res = await authFetch('/api/v1/live/current').then(r => r.json());
-      if (res.success) setLiveSession(res.data);
-      showNotification('Mensagem oficial enviada no chat da live!');
-    } catch {
-      showNotification('Erro ao enviar mensagem', 'error');
-    }
-  };
-
-  const handleDeleteLiveChatMessage = async (msgId: string) => {
-    try {
-      const res = await authFetch(`/api/v1/admin/live/chat/${encodeURIComponent(msgId)}`, {
-        method: 'DELETE',
-      }).then((r) => r.json());
+      const res = await authFetch('/api/v1/live/current').then((r) => r.json());
       if (res.success) {
         setLiveSession(res.data);
-        showNotification('Mensagem removida do chat da live.');
-      } else {
-        showNotification(res.error?.message || 'Erro ao remover mensagem.', 'error');
       }
     } catch {
-      showNotification('Erro ao remover mensagem do chat.', 'error');
-    }
-  };
-
-  const handleResetLiveDemoData = async () => {
-    try {
-      const res = await authFetch('/api/v1/admin/live/reset-demo', {
-        method: 'POST',
-      }).then((r) => r.json());
-      if (res.success) {
-        setLiveSession(res.data);
-        showNotification('Chat de demonstração limpo e contadores sincronizados para a live real!');
-      } else {
-        showNotification(res.error?.message || 'Erro ao limpar dados de teste.', 'error');
-      }
-    } catch {
-      showNotification('Erro ao limpar dados de teste da live.', 'error');
+      // Silencioso
     }
   };
 
@@ -451,6 +356,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onClose, onStore
           colorHex: '#18181b',
           priceCents: 29900,
           promoPriceCents: null,
+          costPriceCents: 14500,
           stock: 10,
         },
         {
@@ -459,6 +365,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onClose, onStore
           colorHex: '#18181b',
           priceCents: 29900,
           promoPriceCents: null,
+          costPriceCents: 14500,
           stock: 15,
         },
         {
@@ -467,6 +374,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onClose, onStore
           colorHex: '#18181b',
           priceCents: 29900,
           promoPriceCents: null,
+          costPriceCents: 14500,
           stock: 8,
         },
       ],
@@ -503,7 +411,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onClose, onStore
       });
       const data = await res.json();
       if (data.success) {
-        showNotification(isNew ? 'Produto criado com sucesso!' : 'Produto atualizado com sucesso!');
+        const preAudit: PricingAuditReport | undefined = data.data?.preAudit;
+        if (preAudit && preAudit.summary.negativeCount > 0) {
+          setPreAuditAlert(preAudit);
+          showNotification(
+            `Produto salvo com ALERTA: ${preAudit.summary.negativeCount} cenário(s) NEGATIVO(S) detectado(s) na pré-auditoria!`,
+            'error'
+          );
+        } else {
+          setPreAuditAlert(null);
+          showNotification(isNew ? 'Produto criado com sucesso!' : 'Produto atualizado com sucesso!');
+        }
         setSubView(null);
         setEditingProduct(null);
         loadAllData();
@@ -701,6 +619,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onClose, onStore
       discountValue: 10,
       minOrderCents: 0,
       maxDiscountCents: null,
+      allowWithPromo: false,
+      allowInLive: false,
       isActive: true,
     });
     setSubView('coupon_form');
@@ -735,7 +655,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onClose, onStore
       });
       const data = await res.json();
       if (data.success) {
-        showNotification(isNew ? 'Cupom criado!' : 'Cupom atualizado!');
+        const preAudit: PricingAuditReport | undefined = data.data?.preAudit;
+        if (preAudit && preAudit.summary.negativeCount > 0) {
+          setPreAuditAlert(preAudit);
+          showNotification(
+            `Cupom salvo com ALERTA: ${preAudit.summary.negativeCount} produto(s) ficaram NEGATIVOS com este cupom!`,
+            'error'
+          );
+        } else {
+          setPreAuditAlert(null);
+          showNotification(isNew ? 'Cupom criado!' : 'Cupom atualizado!');
+        }
         setSubView(null);
         setEditingCoupon(null);
         loadAllData();
@@ -1079,6 +1009,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onClose, onStore
 
           <div className="flex items-center gap-2">
             <button
+              type="button"
+              onClick={() => {
+                setSubView(null);
+                setActiveTab('live');
+              }}
+              className={`px-2.5 py-1.5 text-xs font-bold rounded-xs flex items-center gap-1.5 cursor-pointer transition-colors border ${
+                activeTab === 'live' && !subView
+                  ? 'bg-rose-600 text-white border-rose-500'
+                  : 'bg-rose-950/70 hover:bg-rose-600 text-rose-200 hover:text-white border-rose-800/80'
+              }`}
+              title="Abrir Sala de Direção da Live (Storyboard, YouTube, Chat e Vendas)"
+            >
+              <Radio className="w-3.5 h-3.5 text-rose-400" />
+              <span>Painel da Live</span>
+            </button>
+            <button
               onClick={loadAllData}
               className="p-2 text-zinc-400 hover:text-white hover:bg-zinc-800 rounded-xs transition-colors cursor-pointer"
               title="Atualizar dados"
@@ -1104,7 +1050,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onClose, onStore
 
         {!subView && (
           <div className="bg-zinc-900 border-t border-zinc-800">
-            <div className="max-w-6xl mx-auto px-3 sm:px-6 flex items-center gap-1 sm:gap-2 overflow-x-auto no-scrollbar">
+            <div className="max-w-6xl mx-auto px-3 sm:px-6 flex flex-wrap items-center gap-1 sm:gap-1.5">
               {canEditCatalog && (
                 <button
                   onClick={() => setActiveTab('studio')}
@@ -1143,6 +1089,31 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onClose, onStore
               >
                 <Package className="w-4 h-4 text-amber-400" />
                 <span>Produtos ({products.length})</span>
+              </button>
+
+              <button
+                onClick={() => setActiveTab('pricing_audit')}
+                className={`py-3 px-3 sm:px-4 text-xs font-bold border-b-2 flex items-center gap-2 whitespace-nowrap transition-colors cursor-pointer ${
+                  activeTab === 'pricing_audit'
+                    ? 'border-red-500 text-white bg-red-950/50 font-black'
+                    : pricingAuditSummary && pricingAuditSummary.negativeCount > 0
+                      ? 'border-transparent text-red-300 hover:text-red-100'
+                      : 'border-transparent text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                <ShieldAlert
+                  className={`w-4 h-4 ${
+                    pricingAuditSummary && pricingAuditSummary.negativeCount > 0
+                      ? 'text-red-400 animate-pulse'
+                      : 'text-amber-400'
+                  }`}
+                />
+                <span>Auditoria de Preços</span>
+                {pricingAuditSummary && pricingAuditSummary.negativeCount > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-xs bg-red-600 text-white text-[10px] font-mono font-black">
+                    {pricingAuditSummary.negativeCount}
+                  </span>
+                )}
               </button>
 
               {canEditCatalog && (
@@ -1285,6 +1256,41 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onClose, onStore
       </header>
 
       <main className="flex-1 max-w-6xl w-full mx-auto p-4 sm:p-6 pb-24">
+        {preAuditAlert && preAuditAlert.summary.negativeCount > 0 && (
+          <div className="mb-4 bg-red-50 border border-red-300 rounded-xs p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+            <div className="flex items-start gap-2.5 text-xs text-red-900">
+              <ShieldAlert className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+              <div>
+                <strong className="block font-bold">
+                  Alerta da Pré-Auditoria Automática: {preAuditAlert.summary.negativeCount} cenário(s) NEGATIVO(S) detectado(s)!
+                </strong>
+                <span>
+                  {preAuditAlert.findings.find(f => f.isNegativeProfit)?.explanation}
+                </span>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setSubView(null);
+                  setActiveTab('pricing_audit');
+                }}
+                className="px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white text-xs font-bold rounded-xs cursor-pointer"
+              >
+                Abrir Auditoria &amp; Arrumar
+              </button>
+              <button
+                type="button"
+                onClick={() => setPreAuditAlert(null)}
+                className="p-1 text-red-500 hover:text-red-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
+
         {subView === 'product_form' && editingProduct && (
           <div className="bg-white border border-zinc-200 rounded-xs shadow-xs p-6 space-y-6 animate-in fade-in duration-150">
             <div className="flex items-center justify-between pb-4 border-b border-zinc-200">
@@ -1538,6 +1544,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onClose, onStore
                         colorHex: '#C86D51',
                         priceCents: 29900,
                         promoPriceCents: null,
+                        costPriceCents: 14500,
                         stock: 10,
                       });
                       setEditingProduct({ ...editingProduct, variants: newVariants });
@@ -1556,6 +1563,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onClose, onStore
                         <th className="py-2.5 px-3">Tamanho</th>
                         <th className="py-2.5 px-3">Cor (Nome)</th>
                         <th className="py-2.5 px-3">Cor (Hex)</th>
+                        <th className="py-2.5 px-3">Compra / Custo (R$)</th>
                         <th className="py-2.5 px-3">Preço (R$)</th>
                         <th className="py-2.5 px-3">Preço Promo (R$)</th>
                         <th className="py-2.5 px-3">Estoque (un)</th>
@@ -1625,6 +1633,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onClose, onStore
                                 className="w-20 p-1.5 border border-zinc-300 font-mono text-[11px] rounded-xs"
                               />
                             </div>
+                          </td>
+                          <td className="py-2 px-3">
+                            <input
+                              type="number"
+                              step="0.01"
+                              min={0}
+                              value={v.costPriceCents !== undefined && v.costPriceCents !== null ? (v.costPriceCents / 100) : ''}
+                              placeholder="Ex: 100.00"
+                              onChange={(e) => {
+                                const updated = [...editingProduct.variants];
+                                const val = e.target.value !== '' ? Math.round(Number(e.target.value) * 100) : null;
+                                updated[vIdx] = { ...updated[vIdx], costPriceCents: val };
+                                setEditingProduct({ ...editingProduct, variants: updated });
+                              }}
+                              className="w-24 p-1.5 border border-zinc-300 font-mono text-xs rounded-xs bg-amber-50/40"
+                            />
                           </td>
                           <td className="py-2 px-3">
                             <input
@@ -1921,7 +1945,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onClose, onStore
                 />
               </div>
 
-              <div className="flex items-center pt-2">
+              <div className="space-y-2.5 pt-2 border-t border-zinc-100">
                 <label className="flex items-center gap-2 text-xs font-bold cursor-pointer">
                   <input
                     type="checkbox"
@@ -1930,6 +1954,40 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onClose, onStore
                     className="rounded-xs"
                   />
                   <span>Cupom Ativo para Uso</span>
+                </label>
+
+                <label className="flex items-start gap-2 text-xs cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={editingCoupon.allowWithPromo ?? false}
+                    onChange={(e) =>
+                      setEditingCoupon({ ...editingCoupon, allowWithPromo: e.target.checked })
+                    }
+                    className="mt-0.5 rounded-xs"
+                  />
+                  <span>
+                    <strong className="block text-zinc-900">Permitir acumular com produto já em promoção</strong>
+                    <span className="text-[11px] text-zinc-500">
+                      Desmarcado = vale só em preço cheio (evita desconto duplo e prejuízo).
+                    </span>
+                  </span>
+                </label>
+
+                <label className="flex items-start gap-2 text-xs cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={editingCoupon.allowInLive ?? false}
+                    onChange={(e) =>
+                      setEditingCoupon({ ...editingCoupon, allowInLive: e.target.checked })
+                    }
+                    className="mt-0.5 rounded-xs"
+                  />
+                  <span>
+                    <strong className="block text-zinc-900">Permitir acumular com ofertas da Live Commerce</strong>
+                    <span className="text-[11px] text-zinc-500">
+                      A auditoria simula se Live + Cupom derrubam a peça abaixo do custo.
+                    </span>
+                  </span>
                 </label>
               </div>
 
@@ -2869,6 +2927,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onClose, onStore
                   <tr className="bg-zinc-100 text-zinc-600 font-bold border-b border-zinc-200">
                     <th className="py-2.5 px-3">Código</th>
                     <th className="py-2.5 px-3">Desconto</th>
+                    <th className="py-2.5 px-3">Regras de Acúmulo</th>
                     <th className="py-2.5 px-3">Pedido Mínimo</th>
                     <th className="py-2.5 px-3">Usos</th>
                     <th className="py-2.5 px-3">Status</th>
@@ -2885,6 +2944,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onClose, onStore
                       </td>
                       <td className="py-3 px-3 font-bold text-zinc-900">
                         {c.discountType === 'PERCENT' ? `${c.discountValue}% OFF` : `${formatBRL(c.discountValue)} OFF`}
+                      </td>
+                      <td className="py-3 px-3">
+                        <div className="flex flex-wrap gap-1">
+                          <span
+                            className={`px-1.5 py-0.5 rounded-xs text-[10px] font-bold ${
+                              c.allowWithPromo
+                                ? 'bg-amber-100 text-amber-800'
+                                : 'bg-zinc-100 text-zinc-700'
+                            }`}
+                          >
+                            {c.allowWithPromo ? 'Acumula Promo' : 'Só Preço Cheio'}
+                          </span>
+                          {c.allowInLive && (
+                            <span className="px-1.5 py-0.5 rounded-xs text-[10px] font-bold bg-rose-100 text-rose-800">
+                              Acumula Live
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="py-3 px-3 text-zinc-600 font-mono">
                         {c.minOrderCents ? formatBRL(c.minOrderCents) : 'Sem valor mínimo'}
@@ -3396,406 +3473,33 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onClose, onStore
         )}
 
         {!subView && activeTab === 'live' && (
-          <div className="space-y-6 animate-in fade-in duration-150">
-            <div className="bg-gradient-to-r from-zinc-900 via-rose-950 to-zinc-900 text-white p-6 rounded-xs shadow-md border border-rose-900/50 flex flex-col md:flex-row md:items-center justify-between gap-4">
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="w-3 h-3 rounded-full bg-rose-500 animate-ping" />
-                  <span className="text-xs font-black uppercase tracking-widest text-rose-400">
-                    Sincronização em Tempo Real via PostgreSQL
-                  </span>
-                </div>
-                <h2 className="text-xl font-bold text-white mt-1">
-                  Painel de Controle do Live Commerce (Vendedor & Apresentadora)
-                </h2>
-                <p className="text-xs text-zinc-300 mt-1 max-w-2xl leading-relaxed">
-                  Controle a transmissão do YouTube e dispare ofertas instantaneamente para a tela de todos os clientes sem precisar recarregar a página.
-                </p>
-              </div>
+          <LiveDirectorPanel
+            liveSession={liveSession}
+            setLiveSession={setLiveSession}
+            products={products}
+            storeSettings={settings}
+            authFetch={authFetch}
+            user={user}
+            showNotification={showNotification}
+            onRefreshLive={refreshLiveSession}
+          />
+        )}
 
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => handleUpdateLiveSettings({ status: liveSession?.status === 'LIVE' ? 'ENDED' : 'LIVE' })}
-                  className={`px-4 py-2.5 rounded-xs text-xs font-bold uppercase tracking-wider transition-all flex items-center gap-2 cursor-pointer shadow-md ${
-                    liveSession?.status === 'LIVE'
-                      ? 'bg-rose-600 hover:bg-rose-700 text-white animate-pulse'
-                      : 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                  }`}
-                >
-                  <Radio className="w-4 h-4" />
-                  <span>{liveSession?.status === 'LIVE' ? 'Encerrar Transmissão' : 'Iniciar Live Ao Vivo'}</span>
-                </button>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-              <div className="lg:col-span-6 bg-white border border-zinc-200 p-5 rounded-xs shadow-xs space-y-4">
-                <h3 className="text-xs uppercase tracking-wider font-bold text-zinc-900 flex items-center gap-2 pb-2 border-b border-zinc-100">
-                  <Tv className="w-4 h-4 text-rose-600" />
-                  Configurações da Live & YouTube
-                </h3>
-
-                <div>
-                  <label className="block text-xs font-bold text-zinc-700 mb-1">
-                    Título da Transmissão:
-                  </label>
-                  <input
-                    type="text"
-                    value={liveSession?.title || ''}
-                    onChange={(e) => setLiveSession({ ...liveSession, title: e.target.value })}
-                    className="w-full px-3 py-2 text-xs border border-zinc-300 rounded-xs focus:outline-none focus:border-zinc-900"
-                    placeholder="Ex: Live Especial • Coleção Searchy em Linho"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-zinc-700 mb-1">
-                    Link ou ID do Vídeo do YouTube (OBS / Live Não Listada / Vídeo):
-                  </label>
-                  <input
-                    type="text"
-                    value={liveSession?.youtubeUrl || ''}
-                    onChange={(e) => {
-                      const raw = e.target.value;
-                      const clean = raw.trim();
-                      let parsedId = clean;
-                      const match =
-                        clean.match(
-                          /(?:youtube\.com\/live\/|youtube\.com\/shorts\/|youtube\.com\/embed\/|youtube-nocookie\.com\/embed\/|youtu\.be\/|studio\.youtube\.com\/video\/)([a-zA-Z0-9_-]{11})/
-                        ) ||
-                        clean.match(/[?&]v=([a-zA-Z0-9_-]{11})/) ||
-                        clean.match(/(?:\/v\/|\/u\/\w\/)([a-zA-Z0-9_-]{11})/);
-                      if (match && match[1]) {
-                        parsedId = match[1];
-                      }
-                      setLiveSession({
-                        ...liveSession,
-                        youtubeUrl: raw,
-                        youtubeVideoId: parsedId || liveSession?.youtubeVideoId,
-                      });
-                    }}
-                    className="w-full px-3 py-2 text-xs border border-zinc-300 rounded-xs focus:outline-none focus:border-zinc-900 font-mono"
-                    placeholder="Ex: https://youtube.com/live/SEU_ID ou https://www.youtube.com/watch?v=SEU_ID"
-                  />
-                  <span className="text-[11px] text-zinc-500 mt-1 block">
-                    ID detectado para o player:{' '}
-                    <strong className="font-mono text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded-xs border border-emerald-200">
-                      {liveSession?.youtubeVideoId || 'dQw4w9WgXcQ'}
-                    </strong>{' '}
-                    (aceita links `youtube.com/live/...`, `watch?v=...`, `youtu.be/...` ou ID de 11 caracteres)
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-bold text-zinc-700 mb-1">
-                      Desconto Relâmpago Padrão (%):
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      max={90}
-                      value={customLiveDiscount}
-                      onChange={(e) => {
-                        const val = Number(e.target.value);
-                        setCustomLiveDiscount(val);
-                        setLiveSession({ ...liveSession, flashDiscountPercent: val });
-                      }}
-                      className="w-full px-3 py-2 text-xs border border-zinc-300 rounded-xs focus:outline-none focus:border-zinc-900 font-mono font-bold"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-bold text-zinc-700 mb-1">
-                      Status da Transmissão:
-                    </label>
-                    <select
-                      value={liveSession?.status || 'LIVE'}
-                      onChange={(e) => setLiveSession({ ...liveSession, status: e.target.value })}
-                      className="w-full px-3 py-2 text-xs border border-zinc-300 rounded-xs focus:outline-none focus:border-zinc-900 font-bold"
-                    >
-                      <option value="LIVE">🔴 AO VIVO (Transmissão Ativa)</option>
-                      <option value="UPCOMING">🕒 AGENDADA (Em Breve)</option>
-                      <option value="ENDED">⏹️ ENCERRADA</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-zinc-700 mb-1">
-                    Mensagem Fixada no Topo do Chat / Anúncio da Live:
-                  </label>
-                  <input
-                    type="text"
-                    value={liveSession?.pinnedMessage || ''}
-                    onChange={(e) => setLiveSession({ ...liveSession, pinnedMessage: e.target.value })}
-                    className="w-full px-3 py-2 text-xs border border-zinc-300 rounded-xs focus:outline-none focus:border-zinc-900"
-                    placeholder="Ex: 🔥 Use o cupom LIVE20 para 20% OFF extra + Frete Grátis!"
-                  />
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => handleUpdateLiveSettings({
-                    title: liveSession.title,
-                    youtubeUrl: liveSession.youtubeUrl,
-                    status: liveSession.status,
-                    flashDiscountPercent: customLiveDiscount,
-                    pinnedMessage: liveSession.pinnedMessage,
-                  })}
-                  className="w-full py-2.5 bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-bold uppercase tracking-wider rounded-xs transition-colors cursor-pointer"
-                >
-                  Salvar Configurações da Live
-                </button>
-              </div>
-
-              <div className="lg:col-span-6 space-y-4">
-                <div className="bg-white border-2 border-rose-500 p-5 rounded-xs shadow-xs space-y-3">
-                  <div className="flex items-center justify-between pb-2 border-b border-zinc-100">
-                    <div className="flex items-center gap-2">
-                      <span className="w-2.5 h-2.5 rounded-full bg-rose-600 animate-ping" />
-                      <h3 className="text-xs uppercase tracking-wider font-black text-rose-700">
-                        Produto Atualmente em Destaque na Tela do Cliente
-                      </h3>
-                    </div>
-
-                    {liveSession?.activeProduct && (
-                      <button
-                        type="button"
-                        onClick={handleClearHighlight}
-                        className="px-2 py-1 bg-zinc-100 hover:bg-red-50 text-zinc-600 hover:text-red-700 border border-zinc-200 text-[11px] font-bold rounded-xs transition-colors cursor-pointer flex items-center gap-1"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                        <span>Remover Destaque</span>
-                      </button>
-                    )}
-                  </div>
-
-                  {liveSession?.activeProduct ? (
-                    <div className="flex gap-4 items-center bg-rose-50/50 p-3 rounded-xs border border-rose-100">
-                      <img
-                        src={liveSession.activeProduct.primaryImage}
-                        alt={liveSession.activeProduct.name}
-                        className="w-16 h-20 object-cover rounded-xs border border-zinc-200 bg-white shrink-0"
-                      />
-                      <div className="flex-1 min-w-0">
-                        <span className="text-[10px] text-zinc-500 uppercase tracking-widest font-mono">
-                          {liveSession.activeProduct.categoryName}
-                        </span>
-                        <h4 className="font-bold text-sm text-zinc-950 truncate">
-                          {liveSession.activeProduct.name}
-                        </h4>
-                        <div className="flex items-baseline gap-2 mt-1">
-                          <span className="text-base font-black text-rose-600 font-mono">
-                            {liveSession.activeProduct.livePriceFormatted}
-                          </span>
-                          <span className="text-xs text-zinc-400 line-through font-mono">
-                            {liveSession.activeProduct.originalPriceFormatted}
-                          </span>
-                          <span className="text-[10px] font-bold bg-rose-600 text-white px-1.5 py-0.2 rounded-xs">
-                            {liveSession.activeProduct.discountPercent}% OFF
-                          </span>
-                        </div>
-                        <p className="text-[11px] text-emerald-700 font-medium mt-0.5">
-                          ✓ Exibindo instantaneamente para todos os espectadores
-                        </p>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="py-6 text-center text-zinc-400 text-xs">
-                      <p className="font-bold text-zinc-600">Nenhum produto em destaque no momento.</p>
-                      <p className="text-[11px] text-zinc-500 mt-0.5">
-                        Escolha um produto no catálogo abaixo e clique em "🔥 Disparar Oferta".
-                      </p>
-                    </div>
-                  )}
-                </div>
-
-                <div className="bg-white border border-zinc-200 p-4 rounded-xs shadow-xs space-y-3">
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-xs uppercase tracking-wider font-bold text-zinc-900 flex items-center gap-2">
-                      <Send className="w-4 h-4 text-rose-600" />
-                      Chat Ao Vivo & Moderação (Apresentadora)
-                    </h3>
-
-                    <button
-                      type="button"
-                      onClick={handleResetLiveDemoData}
-                      className="px-2.5 py-1 bg-zinc-100 hover:bg-amber-50 text-zinc-700 hover:text-amber-800 border border-zinc-200 hover:border-amber-300 text-[11px] font-bold rounded-xs transition-colors cursor-pointer"
-                      title="Remove mensagens de exemplo/antigas e zera curtidas para iniciar uma transmissão limpa"
-                    >
-                      Limpar Chat / Dados de Teste
-                    </button>
-                  </div>
-
-                  <form onSubmit={handleSendHostChatMessage} className="flex gap-2">
-                    <input
-                      type="text"
-                      value={hostChatMessage}
-                      onChange={(e) => setHostChatMessage(e.target.value)}
-                      placeholder="Ex: Meninas, o vestido veste super bem! Últimas 5 unidades no M!"
-                      className="flex-1 px-3 py-2 text-xs border border-zinc-300 rounded-xs focus:outline-none focus:border-zinc-900"
-                    />
-                    <button
-                      type="submit"
-                      className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold uppercase rounded-xs transition-colors cursor-pointer flex items-center gap-1.5"
-                    >
-                      <Send className="w-3.5 h-3.5" />
-                      <span>Enviar</span>
-                    </button>
-                  </form>
-
-                  <div className="border border-zinc-200 rounded-xs bg-zinc-50 max-h-44 overflow-y-auto divide-y divide-zinc-200/70">
-                    {liveSession?.chatMessages && liveSession.chatMessages.length > 0 ? (
-                      liveSession.chatMessages.map((msg: any) => (
-                        <div
-                          key={msg.id}
-                          className="px-3 py-2 flex items-center justify-between gap-2 text-xs hover:bg-white transition-colors"
-                        >
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5">
-                              {msg.isHost && (
-                                <span className="px-1.5 py-0.2 bg-rose-600 text-white text-[9px] font-black uppercase rounded-xs">
-                                  HOST
-                                </span>
-                              )}
-                              <span className="font-bold text-zinc-900 truncate">
-                                {msg.userName}
-                              </span>
-                            </div>
-                            <p className="text-zinc-600 truncate">{msg.message}</p>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteLiveChatMessage(msg.id)}
-                            className="p-1 text-zinc-400 hover:text-red-600 hover:bg-red-50 rounded-xs transition-colors cursor-pointer shrink-0"
-                            title="Excluir mensagem do chat"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      ))
-                    ) : (
-                      <div className="py-4 text-center text-[11px] text-zinc-400">
-                        Chat limpo — nenhuma mensagem no momento.
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div className="bg-white border border-zinc-200 rounded-xs shadow-xs p-5 space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-zinc-100">
-                <div>
-                  <h3 className="text-sm font-bold text-zinc-950 flex items-center gap-2">
-                    <Zap className="w-4 h-4 text-amber-500 fill-amber-500" />
-                    Painel do Vendedor: Disparo Rápido de Ofertas Instantâneas
-                  </h3>
-                  <p className="text-xs text-zinc-500">
-                    Clique em "🔥 Disparar Oferta" para exibir o produto e o botão de compra na tela de todos os espectadores instantaneamente.
-                  </p>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <div className="relative">
-                    <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-2.5" />
-                    <input
-                      type="text"
-                      value={productSearch}
-                      onChange={(e) => setProductSearch(e.target.value)}
-                      placeholder="Buscar produto para a live..."
-                      className="pl-8 pr-3 py-1.5 text-xs border border-zinc-300 rounded-xs focus:outline-none focus:border-zinc-900 w-52 sm:w-64"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-                {products
-                  .filter((p) =>
-                    !productSearch ||
-                    p.name.toLowerCase().includes(productSearch.toLowerCase()) ||
-                    p.slug.toLowerCase().includes(productSearch.toLowerCase())
-                  )
-                  .map((product) => {
-                    const isCurrentlyActive = liveSession?.activeProductId === product.id;
-                    const basePrice = product.variants?.[0]?.priceCents || 29900;
-                    const liveDiscountedPrice = Math.round(basePrice * (1 - customLiveDiscount / 100));
-
-                    return (
-                      <div
-                        key={product.id}
-                        className={`border rounded-xs p-3.5 flex flex-col justify-between transition-all ${
-                          isCurrentlyActive
-                            ? 'border-rose-500 bg-rose-50/40 ring-2 ring-rose-500/20 shadow-md'
-                            : 'border-zinc-200 bg-white hover:border-zinc-300'
-                        }`}
-                      >
-                        <div>
-                          <div className="relative aspect-3/4 w-full bg-zinc-100 rounded-xs overflow-hidden mb-2.5 border border-zinc-200">
-                            <img
-                              src={product.coverImage || product.primaryImage || product.images?.[0]?.url || '/assets/aistudio/image_e205ea13.png'}
-                              alt={product.name}
-                              className="w-full h-full object-cover"
-                            />
-                            {isCurrentlyActive && (
-                              <span className="absolute top-2 left-2 bg-rose-600 text-white font-black text-[9px] uppercase tracking-widest px-2 py-0.5 rounded-xs shadow-md animate-pulse">
-                                NO AR AGORA
-                              </span>
-                            )}
-                          </div>
-
-                          <span className="text-[10px] text-zinc-400 font-mono uppercase tracking-wider block">
-                            {product.categoryName || product.category?.name || 'Coleção'}
-                          </span>
-                          <h4 className="font-bold text-xs text-zinc-950 line-clamp-2 leading-tight mt-0.5">
-                            {product.name}
-                          </h4>
-
-                          <div className="mt-2 flex items-baseline justify-between">
-                            <div>
-                              <span className="text-xs font-bold text-rose-600 font-mono">
-                                {formatBRL(liveDiscountedPrice)}
-                              </span>
-                              <span className="text-[10px] text-zinc-400 line-through font-mono ml-1.5">
-                                {formatBRL(basePrice)}
-                              </span>
-                            </div>
-                            <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.2 rounded-xs">
-                              {customLiveDiscount}% OFF
-                            </span>
-                          </div>
-                        </div>
-
-                        <div className="mt-3 pt-2.5 border-t border-zinc-100">
-                          {isCurrentlyActive ? (
-                            <button
-                              type="button"
-                              onClick={handleClearHighlight}
-                              className="w-full py-2 bg-zinc-900 hover:bg-zinc-800 text-white text-[11px] font-bold uppercase rounded-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
-                            >
-                              <X className="w-3.5 h-3.5" />
-                              <span>Pausar Oferta</span>
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => handleHighlightProduct(product.id)}
-                              className="w-full py-2 bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-black uppercase tracking-wider rounded-xs transition-colors flex items-center justify-center gap-1.5 shadow-xs cursor-pointer active:scale-95"
-                            >
-                              <Zap className="w-3.5 h-3.5 fill-white" />
-                              <span>🔥 Disparar Oferta</span>
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-              </div>
-            </div>
-          </div>
+        {!subView && activeTab === 'pricing_audit' && (
+          <PricingAuditPanel
+            authFetch={authFetch}
+            canEditCatalog={canEditCatalog}
+            showNotification={showNotification}
+            onReportChange={(rep) => setPricingAuditSummary(rep.summary)}
+            onCatalogMutated={() => {
+              void loadAllData();
+              onStoreUpdated?.();
+            }}
+            onEditProductById={(productId) => {
+              const target = products.find((p) => p.id === productId);
+              if (target) handleOpenEditProduct(target);
+            }}
+          />
         )}
 
         {!subView && activeTab === 'team' && isOwner && (

@@ -85,7 +85,12 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
           'Idempotency-Key': `idemp-${Date.now()}-${Math.random()}`,
         },
         body: JSON.stringify({
-          items: items.map(i => ({ variantId: i.variantId, quantity: i.quantity })),
+          items: items.map(i => ({
+            variantId: i.variantId,
+            quantity: i.quantity,
+            fromLive: Boolean(i.fromLive),
+            liveSceneId: i.liveSceneId ?? null,
+          })),
           shippingAddress: form,
           shippingService,
           couponCode: couponCode || null,
