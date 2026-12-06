@@ -7,6 +7,7 @@ interface NavbarProps {
   onOpenOrders: () => void;
   onToggleAdmin: () => void;
   isAdminOpen: boolean;
+  canAccessAdmin?: boolean;
   selectedCategory: string | null;
   onSelectCategory: (slug: string | null) => void;
   searchQuery: string;
@@ -19,6 +20,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenOrders,
   onToggleAdmin,
   isAdminOpen,
+  canAccessAdmin = false,
   selectedCategory,
   onSelectCategory,
   searchQuery,
@@ -75,18 +77,20 @@ export const Navbar: React.FC<NavbarProps> = ({
           </div>
 
           <div className="flex items-center gap-2 sm:gap-4">
-            <button
-              onClick={onToggleAdmin}
-              className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium uppercase tracking-wider transition-colors border ${
-                isAdminOpen
-                  ? 'bg-zinc-900 text-white border-zinc-900'
-                  : 'bg-zinc-100 text-zinc-700 border-zinc-200 hover:bg-zinc-200'
-              }`}
-              title="Alternar visão do Painel Administrativo de Moda"
-            >
-              <ShieldCheck className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Admin</span>
-            </button>
+            {canAccessAdmin && (
+              <button
+                onClick={onToggleAdmin}
+                className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium uppercase tracking-wider transition-colors border ${
+                  isAdminOpen
+                    ? 'bg-zinc-900 text-white border-zinc-900'
+                    : 'bg-zinc-100 text-zinc-700 border-zinc-200 hover:bg-zinc-200'
+                }`}
+                title="Alternar visão do Painel Administrativo de Moda"
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Admin</span>
+              </button>
+            )}
 
             <button
               onClick={onOpenOrders}

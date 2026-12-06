@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { Search, ShoppingBag, ShieldCheck, X, Camera, Sparkles, Upload } from 'lucide-react';
+import { Search, ShoppingBag, ShieldCheck, X, Camera, Sparkles, Upload, User } from 'lucide-react';
 import { StoreSettings, CategoryItem } from '../types.ts';
 
 export interface VisualSearchRequestPayload {
@@ -17,6 +17,10 @@ interface MobileAppHeaderProps {
   onOpenWishlist: () => void;
   onToggleAdmin: () => void;
   isAdminOpen: boolean;
+  canAccessAdmin?: boolean;
+  onOpenAccount?: () => void;
+  isAccountActive?: boolean;
+  userName?: string | null;
   storeSettings?: StoreSettings | null;
   categories?: CategoryItem[];
   onOpenLive?: () => void;
@@ -45,6 +49,10 @@ export const MobileAppHeader: React.FC<MobileAppHeaderProps> = ({
   onOpenWishlist,
   onToggleAdmin,
   isAdminOpen,
+  canAccessAdmin = false,
+  onOpenAccount,
+  isAccountActive = false,
+  userName = null,
   storeSettings,
   categories = [],
   onOpenLive,
@@ -246,19 +254,39 @@ export const MobileAppHeader: React.FC<MobileAppHeaderProps> = ({
               </button>
             )}
 
-            <button
-              type="button"
-              onClick={onToggleAdmin}
-              className={`px-3 py-1.5 text-xs font-medium tracking-wide rounded-sm border transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
-                isAdminOpen
-                  ? 'bg-[#171717] text-[#F8F6F1] border-[#171717]'
-                  : 'bg-[#FFFDF9] text-[#171717] border-[var(--searchy-border-strong)] hover:bg-[#EDE6DB]'
-              }`}
-              title="Abrir Painel Searchy Management"
-            >
-              <ShieldCheck className="w-3.5 h-3.5 text-[#A58B64]" />
-              <span className="hidden sm:inline">Gestão</span>
-            </button>
+            {onOpenAccount && (
+              <button
+                type="button"
+                onClick={onOpenAccount}
+                className={`px-3 py-1.5 text-xs font-medium tracking-wide rounded-sm border transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+                  isAccountActive
+                    ? 'bg-[#171717] text-[#F8F6F1] border-[#171717]'
+                    : 'bg-[#FFFDF9] text-[#171717] border-[var(--searchy-border-strong)] hover:bg-[#EDE6DB]'
+                }`}
+                title={userName ? `Minha Conta (${userName})` : 'Entrar ou criar conta'}
+              >
+                <User className="w-3.5 h-3.5 text-[#652D3C]" />
+                <span className="hidden sm:inline max-w-[110px] truncate">
+                  {userName ? userName.split(' ')[0] : 'Entrar'}
+                </span>
+              </button>
+            )}
+
+            {canAccessAdmin && (
+              <button
+                type="button"
+                onClick={onToggleAdmin}
+                className={`px-3 py-1.5 text-xs font-medium tracking-wide rounded-sm border transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+                  isAdminOpen
+                    ? 'bg-[#171717] text-[#F8F6F1] border-[#171717]'
+                    : 'bg-[#FFFDF9] text-[#171717] border-[var(--searchy-border-strong)] hover:bg-[#EDE6DB]'
+                }`}
+                title="Abrir Painel Searchy Management"
+              >
+                <ShieldCheck className="w-3.5 h-3.5 text-[#A58B64]" />
+                <span className="hidden sm:inline">Gestão</span>
+              </button>
+            )}
           </div>
         </div>
 

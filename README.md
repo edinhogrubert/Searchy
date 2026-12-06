@@ -256,10 +256,11 @@ O sistema possui 4 níveis de permissão:
 | **`OPERATOR`** | Operação de pedidos, estoque, trocas/devoluções e controle operacional da Live Commerce (incluindo narração de voz). |
 | **`CUSTOMER`** | Compras, checkout, wishlist, pedidos próprios, solicitações de troca, avaliações e participação como espectador/ouvinte na Live. |
 
-### Como assumir a conta Proprietária (`OWNER`)
-Por segurança, **não existem senhas de administrador hardcoded no código**:
-1. Em um ambiente recém-criado, acesse o login administrativo na loja e utilize o fluxo de **Primeiro Acesso (`claim-owner`)** para definir o nome, e-mail e senha da conta `OWNER`.
-2. Como alternativa de emergência em produção, você pode definir `ADMIN_PASSCODE` no `.env` para autenticar como proprietário usando a senha configurada no servidor.
+### Como acessar o Painel Administrativo e assumir a conta Proprietária (`OWNER`)
+Por segurança, **o botão "Gestão" fica oculto para visitantes e clientes comuns**, e **não existem senhas de administrador hardcoded no código**:
+1. Na vitrine, todos os usuários clicam em **Entrar** no cabeçalho (ou **Perfil** no celular). Assim que um usuário `OWNER`, `EDITOR` ou `OPERATOR` faz login, o botão **Gestão** aparece automaticamente no topo e no perfil.
+2. Também é possível abrir o login administrativo diretamente pela URL `/gestao`. Em um ambiente recém-criado, o primeiro acesso (`claim-owner`) permite definir nome, e-mail e senha da conta `OWNER`.
+3. Como alternativa de emergência em produção, você pode definir `ADMIN_PASSCODE` no `.env` para autenticar como proprietário usando a senha configurada no servidor.
 
 ---
 

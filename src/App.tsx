@@ -15,6 +15,7 @@ import { CategoryBrowserView } from './ui/components/CategoryBrowserView.tsx';
 import { TrendsLookbookView } from './ui/components/TrendsLookbookView.tsx';
 import { UserProfileView } from './ui/components/UserProfileView.tsx';
 import { BoutiqueImage } from './ui/components/BoutiqueImage.tsx';
+import { useAuth } from './ui/context/AuthContext.tsx';
 import { CartItem, StoreSettings, CategoryItem } from './ui/types.ts';
 import {
   createDefaultStudioLayout,
@@ -29,6 +30,7 @@ const AdminDashboard = lazy(() =>
 );
 
 export default function App() {
+  const { user, isStaff, statusLoading } = useAuth();
   const [products, setProducts] = useState<any[]>([]);
   const [categories, setCategories] = useState<CategoryItem[]>([]);
   const [storeSettings, setStoreSettings] = useState<StoreSettings | null>(null);
@@ -90,9 +92,15 @@ export default function App() {
     }
   }, [cartItems]);
 
-  // Sincronizar URL para Produto e Deep Links da Live (?tab=live&produto=...&cena=...&cupom=...)
+  // Sincronizar URL para Produto, Rota Direta (/gestao) e Deep Links da Live (?tab=live&produto=...&cena=...&cupom=...)
   useEffect(() => {
     const syncFromUrl = (popStateData?: any) => {
+      const normalizedPath = window.location.pathname.replace(/\/+$/, '').toLowerCase();
+      if (normalizedPath === '/gestao' || normalizedPath === '/admin') {
+        setIsAdminOpen(true);
+        return;
+      }
+
       const params = new URLSearchParams(window.location.search);
       const tabParam = params.get('tab');
       const prodParam = params.get('produto');
@@ -127,6 +135,16 @@ export default function App() {
 
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
+
+  // Fecha o painel automaticamente caso a sessão de equipe seja encerrada fora da rota direta /gestao
+  useEffect(() => {
+    if (statusLoading) return;
+    const normalizedPath = window.location.pathname.replace(/\/+$/, '').toLowerCase();
+    const isDirectAdminUrl = normalizedPath === '/gestao' || normalizedPath === '/admin';
+    if (isAdminOpen && !isStaff && !isDirectAdminUrl) {
+      setIsAdminOpen(false);
+    }
+  }, [isAdminOpen, isStaff, statusLoading]);
 
   const handleOpenProduct = (slug: string) => {
     setSelectedProductSlug(slug);
@@ -506,7 +524,13 @@ export default function App() {
           }
         >
           <AdminDashboard
-            onClose={() => setIsAdminOpen(false)}
+            onClose={() => {
+              setIsAdminOpen(false);
+              const normalizedPath = window.location.pathname.replace(/\/+$/, '').toLowerCase();
+              if (normalizedPath === '/gestao' || normalizedPath === '/admin') {
+                window.history.replaceState({}, '', '/');
+              }
+            }}
             onStoreUpdated={() => {
               fetchStoreSettings();
               fetchCategories();
@@ -605,8 +629,20 @@ export default function App() {
             }}
             onOpenWishlist={() => setActiveTab('trends')}
             onOpenLive={() => setActiveTab('live')}
-            onToggleAdmin={() => setIsAdminOpen(!isAdminOpen)}
+            onToggleAdmin={() => {
+              if (isStaff) setIsAdminOpen(!isAdminOpen);
+            }}
             isAdminOpen={isAdminOpen}
+            canAccessAdmin={isStaff}
+            onOpenAccount={() => {
+              setActiveTab('profile');
+              setSelectedProductSlug(null);
+              setIsCartOpen(false);
+              setIsCheckoutOpen(false);
+              setIsOrdersOpen(false);
+            }}
+            isAccountActive={activeTab === 'profile'}
+            userName={user?.name || null}
             storeSettings={storeSettings}
             categories={categories}
             onOpenCart={() => setIsCartOpen(true)}
@@ -965,18 +1001,18 @@ export default function App() {
                                     )}
                                   </p>
                                   <p className="text-[11px] text-[#5C574F] truncate">
-                                    {searchFallbackReason === 'QUOTA_EXCEEDED'
-                                      ? 'Limite diário gratuito da IA atingido — exibindo busca tradicional com o acervo.'
-                                      : searchFallbackReason === 'EMBEDDING_DISABLED' ||
-                                          searchFallbackReason === 'SEMANTIC_DISABLED' ||
-                                          searchFallbackReason === 'VISUAL_DISABLED'
-                                        ? 'Busca por IA desativada pelo administrador — exibindo busca tradicional do catálogo.'
-                                        : searchFallbackReason === 'INDEX_EMPTY' ||
-                                            searchFallbackReason === 'NO_API_KEY'
-                                          ? 'Exibindo busca tradicional do catálogo (indexação vetorial pendente no Gestão).'
-                                          : visualSearchPreview?.refinementText
-                                            ? `Refinamento: "${visualSearchPreview.refinementText}"`
-                                            : 'Ordenação por afinidade de estilo, tecido e ocasião.'}
+                                      {searchFallbackReason === 'QUOTA_EXCEEDED'
+                                        ? 'Exibindo busca tradicional do catálogo.'
+                                        : searchFallbackReason === 'EMBEDDING_DISABLED' ||
+                                            searchFallbackReason === 'SEMANTIC_DISABLED' ||
+                                            searchFallbackReason === 'VISUAL_DISABLED'
+                                          ? 'Exibindo busca tradicional do catálogo.'
+                                          : searchFallbackReason === 'INDEX_EMPTY' ||
+                                              searchFallbackReason === 'NO_API_KEY'
+                                            ? 'Exibindo busca tradicional do catálogo.'
+                                            : visualSearchPreview?.refinementText
+                                              ? `Refinamento: "${visualSearchPreview.refinementText}"`
+                                              : 'Ordenação por afinidade de estilo, tecido e ocasião.'}
                                   </p>
                                 </div>
                               </div>
