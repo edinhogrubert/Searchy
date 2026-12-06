@@ -1,105 +1,113 @@
-# Guia de Deploy — Oracle Cloud Always Free (Custo R$ 0,00)
+# Guia de Deploy — Oracle Cloud Always Free (Searchy)
 
-Este projeto foi projetado para rodar 100% gratuito no plano **Oracle Cloud Free Tier** utilizando a cota Always Free:
-* **Compute:** Instância Ampere A1 ARM (até 4 OCPUs e 24 GB de RAM) ou AMD Micro (1 OCPU, 1 GB RAM).
-* **Armazenamento:** 200 GB de Block Volume persistente (gratuito) para o banco PostgreSQL e mídia local.
-* **Rede:** 10 TB de tráfego de saída gratuito por mês.
+O **Searchy** foi arquitetado como um **Monólito Modular** (Node.js + Express + React SPA + PostgreSQL embarcado via PGlite) para rodar com **custo R$ 0,00/mês** no plano **Oracle Cloud Always Free**, utilizando automação completa via `deploy.sh`, Docker Compose, **DuckDNS** e **Caddy Server** (HTTPS automático Let's Encrypt).
 
 ---
 
-### 1. Criando a Instância no Console da Oracle
-1. Acesse o console da Oracle Cloud e navegue para **Compute > Instances > Create Instance**.
-2. **Sistema Operacional:** Ubuntu 22.04 LTS ou Oracle Linux 9.
-3. **Shape:**
-   * Recomendado: **VM.Standard.A1.Flex** (ARM Ampere) com 2 OCPUs e 12 GB de RAM (Always Free).
-4. **Boot Volume:** Defina o tamanho como **100 GB a 200 GB** (o Always Free dá direito a até 200 GB somados).
-5. Faça o upload da sua chave SSH pública e crie a instância.
+## 1. Escolha do Shape na Oracle Cloud (Always Free)
+
+Você pode hospedar o Searchy em qualquer um dos dois shapes gratuitos da Oracle Cloud:
+
+| Shape Always Free | Recursos | Indicação de Uso |
+| :--- | :--- | :--- |
+| **`VM.Standard.E2.1.Micro`** (AMD x86) | 1 OCPU, 1 GB RAM | Excelente para começar com custo zero (o `deploy.sh` cria automaticamente **Swap de 2 GB** e o container roda com limite de `512 MB` RAM). Suporta vitrine, PGlite, busca IA, Live YouTube + SSE e **narração por voz WebRTC P2P** começando com **5–10 ouvintes** (e testes progressivos até 20–30). **Não instalar SFU de mídia nesta VM.** |
+| **`VM.Standard.A1.Flex`** (ARM Ampere) | Até 4 OCPUs e 24 GB RAM | Ideal para alto volume de acessos simultâneos, reindexações frequentes e eventual evolução futura para um servidor de mídia **SFU** (como LiveKit/mediasoup) caso a audiência de voz ao vivo ultrapasse o limite confortável do P2P. |
+
+- **Sistema Operacional recomendado:** **Ubuntu 24.04 LTS** (compatível 100% com o `deploy.sh`).
+- **Armazenamento (Boot Volume):** 50 GB a 200 GB (o Always Free inclui até 200 GB somados).
+- **Tráfego de saída:** 10 TB/mês gratuitos.
 
 ---
 
-### 2. Preparando a VM (Apenas 1 vez)
-Conecte-se via SSH:
+## 2. Regras de Rede na VCN (Oracle Cloud Console)
+
+Antes de emitir o certificado HTTPS, libere as portas HTTP/HTTPS no console da Oracle Cloud:
+1. Acesse **Networking → Virtual Cloud Networks → sua VCN → Security Lists → Default Security List**.
+2. Em **Ingress Rules**, garanta que existam regras TCP liberadas para `0.0.0.0/0` nas portas:
+   - **22** (SSH)
+   - **80** (HTTP — validação ACME/Let's Encrypt do Caddy)
+   - **443** (HTTPS — acesso seguro à loja, SSE e WebRTC)
+
+> O firewall interno do Ubuntu (`ufw`/`iptables`) é configurado automaticamente pelo `deploy.sh`.
+
+---
+
+## 3. Instalação Assistida em 1 Comando (`deploy.sh`)
+
+Conecte-se à sua VM via SSH:
 ```bash
 ssh -i sua_chave.key ubuntu@IP_PUBLICO_DA_ORACLE
 ```
 
-Instale o Docker e o Docker Compose:
+Clone o repositório e execute o instalador idempotente:
 ```bash
-sudo apt-get update
-sudo apt-get install -y docker.io docker-compose-plugin git
-sudo systemctl enable --now docker
-sudo usermod -aG docker $USER
+sudo git clone https://github.com/edinhogrubert/Searchy.git /opt/searchy
+cd /opt/searchy
+sudo bash deploy.sh
 ```
 
-Crie os diretórios de persistência no disco de 200 GB:
-```bash
-sudo mkdir -p /data/aura_uploads /data/aura_pgdata
-sudo chown -R 1000:1000 /data/aura_uploads /data/aura_pgdata
-```
+### O que o `deploy.sh` executa automaticamente (pulando etapas já concluídas):
+1. Instala utilitários base (`curl`, `git`, `jq`, `ca-certificates`, `unzip`) e cria **Swap de 2 GB** se ainda não existir.
+2. Instala **Docker Engine** e **Docker Compose Plugin**.
+3. Configura o arquivo `.env` com permissão `600`, preservando `AUTH_SECRET` já existente e solicitando domínio/chaves de forma oculta.
+4. Abre as portas necessárias no firewall local com persistência.
+5. Compila e sobe o container `searchy-app` (`docker compose up -d --build`) mapeando os volumes persistentes:
+   - `./data` → `/app/data` (banco PostgreSQL embarcado PGlite em `./data/searchy-pg`)
+   - `./uploads` → `/app/uploads` (fotos enviadas pela Biblioteca de Mídia e Importador em Lote)
+6. Valida a saúde da aplicação em `http://localhost:3000/api/v1/health`.
+7. Configura **DuckDNS** + **Caddy Server** como proxy reverso com HTTPS automático Let's Encrypt (também reconfigurável separadamente via `sudo bash configdns.sh`).
+8. Oferece o agendamento automático do `backup.sh` diário às `03:00` no `crontab`.
 
 ---
 
-### 3. Deploy da Aplicação
-Clone o repositório ou transfira os arquivos:
+## 4. Atualizando a Loja sem Perder Dados
+
+Sempre que houver novos commits no repositório:
 ```bash
-git clone <seu-repositorio> ~/aura-ecommerce
-cd ~/aura-ecommerce/infrastructure
+cd /opt/searchy
+sudo bash backup.sh      # Recomendado: gera snapshot rápido antes de atualizar
+sudo git pull
+sudo bash deploy.sh
 ```
 
-Suba o container com o banco e a aplicação:
+**Por que seus dados ficam preservados?**
+- O banco `./data/searchy-pg`, as imagens em `./uploads` e o arquivo `.env` ficam no disco da VM fora da imagem Docker.
+- O `deploy.sh` não apaga esses diretórios e o servidor aplica apenas migrações idempotentes (`CREATE TABLE IF NOT EXISTS` / `ADD COLUMN IF NOT EXISTS`) na inicialização.
+
+---
+
+## 5. Backup e Restauração (`backup.sh`)
+
+Para gerar um snapshot consistente manualmente a qualquer momento:
 ```bash
-docker compose up -d --build
+sudo bash /opt/searchy/backup.sh
 ```
 
-Verifique se tudo está rodando:
+O script pausa o container por menos de 2 segundos para garantir consistência em disco do PGlite, gera um arquivo compactado em `./backups/searchy-state-YYYYMMDD-HHMMSS.tar.gz` e mantém os últimos **7 backups** (`SEARCHY_BACKUP_KEEP`). Opcionalmente, defina `SEARCHY_RCLONE_REMOTE` para replicar os snapshots para Google Drive, S3 ou Cloudflare R2.
+
+Para verificar logs ou status do container:
 ```bash
+cd /opt/searchy
 docker compose ps
-docker compose logs -f app
+docker compose logs -f searchy-app
 ```
 
 ---
 
-### 4. Configuração de Domínio e SSL Gratuito (Let's Encrypt)
-Instale o Nginx e o Certbot na máquina:
-```bash
-sudo apt-get install -y nginx certbot python3-certbot-nginx
+## 6. Live Commerce + Voz WebRTC P2P na VM de 1 GB
+
+A arquitetura de **vídeo gravado no YouTube + narração ao vivo por voz WebRTC** foi desenhada especificamente para operar com folga na VM gratuita de 1 OCPU / 1 GB RAM:
+- **Zero tráfego de vídeo na VM:** O vídeo é entregue diretamente pelo YouTube.
+- **Zero gravação em disco e zero I/O de áudio:** O servidor atua apenas na sinalização em memória e no relógio oficial de sessão.
+- **Cliente somente ouvinte (`recvonly`):** Apenas a apresentadora envia áudio; os clientes nunca capturam microfone.
+- **Escala recomendada na VM de 1 GB:** Comece validando com **5 a 10 ouvintes** (limite padrão no painel), avance progressivamente para **20–30 ouvintes** conforme o upload da apresentadora e só avalie migrar para um **SFU** dedicado (ou para uma VM `A1.Flex`) quando houver demanda real acima dessa faixa.
+
+### Servidor TURN (Opcional)
+As variáveis abaixo no `.env` são **opcionais** e não impedem o servidor de subir caso fiquem vazias:
+```env
+WEBRTC_TURN_URL=
+WEBRTC_TURN_USERNAME=
+WEBRTC_TURN_CREDENTIAL=
 ```
-
-Configure o arquivo `/etc/nginx/sites-available/aura`:
-```nginx
-server {
-    server_name sualoja.com.br www.sualoja.com.br;
-
-    client_max_body_size 25M;
-
-    # Arquivos de mídia (imagens de produtos salvas nos 200 GB da Oracle)
-    location /uploads/ {
-        alias /data/aura_uploads/;
-        expires 365d;
-        add_header Cache-Control "public, no-transform, immutable";
-    }
-
-    # API e Aplicação Full-Stack
-    location / {
-        proxy_pass http://localhost:3000;
-        proxy_http_version 1.1;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection 'upgrade';
-        proxy_set_header Host $host;
-        proxy_cache_bypass $http_upgrade;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-    }
-}
-```
-
-Ative e gere o certificado SSL grátis:
-```bash
-sudo ln -s /etc/nginx/sites-available/aura /etc/nginx/sites-enabled/
-sudo nginx -t
-sudo systemctl reload nginx
-sudo certbot --nginx -d sualoja.com.br -d www.sualoja.com.br
-```
-
-Pronto! Sua loja estará operando em produção com HTTPS, banco PostgreSQL e 200 GB de armazenamento com **custo mensal zero**.
+- **Vazias (padrão):** O sistema usa servidores STUN públicos gratuitamente para conexões P2P diretas e informa no painel apenas *"TURN não configurado; conexões P2P serão utilizadas quando possível."*
+- **Todas as 3 preenchidas:** O backend inclui automaticamente o servidor TURN na configuração WebRTC para melhorar a taxa de conexão em redes 4G/corporativas com NAT restrito, sem expor credenciais no painel administrativo.

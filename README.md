@@ -12,9 +12,9 @@ Plataforma completa de e-commerce D2C (*Direct-to-Consumer*) desenvolvida em arq
 4. [Variáveis de Ambiente](#variáveis-de-ambiente)
 5. [Executando Localmente](#executando-localmente)
 6. [Deploy Automatizado (Docker & Oracle Cloud VM)](#deploy-automatizado-docker--oracle-cloud-vm)
-7. [Backup e Persistência](#backup-e-persistência)
+7. [Backup, Persistência e Atualizações Seguras](#backup-persistência-e-atualizações-seguras)
 8. [Perfis de Acesso (RBAC) e Primeiro Acesso](#perfis-de-acesso-rbac-e-primeiro-acesso)
-9. [Live Commerce, IA & Cupons Iniciais](#live-commerce-ia--cupons-iniciais)
+9. [Live Commerce, Auditoria de Preços, Lote & IA](#live-commerce-auditoria-de-preços-lote--ia)
 10. [Principais Endpoints da API (`/api/v1`)](#principais-endpoints-da-api-apiv1)
 11. [Scripts NPM](#scripts-npm)
 
@@ -23,27 +23,37 @@ Plataforma completa de e-commerce D2C (*Direct-to-Consumer*) desenvolvida em arq
 ## Principais Funcionalidades
 
 ### Loja & Experiência do Cliente
-- **Vitrine Boutique Responsiva:** Navegação por categorias, lançamentos, banner hero configurável, guia de medidas dinâmico por categoria e páginas detalhadas de produto (cores, tamanhos, estoque em tempo real, avaliações verificadas com feedback de caimento e peças semelhantes).
+- **Vitrine Boutique Responsiva (Estilo Editorial + Conversão Ágil):** Navegação por carrossel circular de categorias, bloco **SuperOfertas / Ofertas Relâmpago** com contagem regressiva e faixa de cupons, lançamentos, banner hero configurável, guia de medidas dinâmico por categoria e páginas detalhadas de produto (cores, tamanhos, estoque em tempo real, avaliações verificadas com feedback de caimento e peças semelhantes).
 - **Busca Semântica e Visual por IA (`gemini-embedding-2`):**
   - **Busca por Texto Inteligente:** Entende intenção, estilo, tecido e ocasião (ex.: *"vestido fresco para casamento de dia"*), combinando similaridade vetorial (`768` dimensões por padrão) com reforço lexical e fallback automático por palavras-chave.
   - **Busca Visual por Imagem:** Envio de foto da galeria ou câmera (até 4 MB em JPEG, PNG ou WebP) para encontrar peças equivalentes no catálogo usando embeddings multimodais.
   - **Recomendações Complementares ("Complete o Look"):** Sugere peças de categorias complementares com base em vetores salvos e regras de composição.
 - **Lookbook Editorial Interativo:** Publicações editoriais com *hotspots* clicáveis diretamente sobre a imagem (ou vídeo) para visualizar e adicionar cada peça do look ao carrinho.
-- **Live Commerce em Tempo Real (YouTube + SSE):**
-  - Transmissão incorporada via YouTube (`youtube-nocookie.com`).
-  - Atualizações instantâneas via *Server-Sent Events* (`/api/v1/live/stream`) sem recarregar a página: troca de produto em destaque, desconto relâmpago automático, mensagem fixada, contador de espectadores, reações flutuantes e chat ao vivo com badge de apresentadora.
-- **Carrinho, Checkout e Pós-venda:**
+- **Live Commerce em Tempo Real (YouTube + SSE + Voz WebRTC P2P):**
+  - Transmissão de vídeo incorporada via YouTube (`youtube-nocookie.com`) com atualizações instantâneas via *Server-Sent Events* (`/api/v1/live/stream`): produto em destaque com janela de exibição (`MM:SS–MM:SS`), desconto relâmpago automático, mensagem fixada, contador de espectadores, reações flutuantes e chat ao vivo com badge de apresentadora.
+  - **Narração ao Vivo por Voz (WebRTC P2P Unilateral):** Permite narrar ao vivo sobre um vídeo gravado do YouTube com áudio em tempo real direto para os clientes (o cliente apenas escuta, nunca solicita microfone), com botão explícito **"Ouvir apresentadora"** (compatível com autoplay mobile), **auto-ducking** no navegador (reduz o volume do YouTube para `18%` enquanto a apresentadora fala) e **relógio de sessão** no servidor para sincronizar a posição do vídeo.
+- **Carrinho, Checkout Protegido e Pós-venda:**
   - Cálculo de frete e barra de progresso de frete grátis.
-  - Reserva temporária de estoque no checkout e suporte a **Idempotency-Key** para evitar pedidos duplicados.
+  - Reserva temporária de estoque no checkout, suporte a **Idempotency-Key** e validação server-side de margem (**Pricing Guard**) com registro de `pricing_snapshot` congelado por pedido.
   - Pagamento simulado/integrado com **PIX (QR Code + copia e cola)** e **Cartão de Crédito com parcelamento**.
   - Aplicação de cupons de desconto, histórico de pedidos, lista de desejos (*wishlist*) e solicitação de **troca de tamanho/cor ou devolução**.
 
 ### Painel Administrativo & Searchy Studio
-- **Dashboard Analítico:** Indicadores de faturamento, pedidos, ticket médio, estoque e movimentações.
-- **Catálogo, Variantes e Estoque:** Cadastro completo de produtos, variantes (SKU, cor, tamanho, preço, preço promocional, peso/dimensões), imagens e histórico auditável de movimentações de estoque (`ENTRY`, `EXIT`, `ADJUSTMENT`, `RESERVATION`, `RELEASE`).
+- **Dashboard Analítico & Estimador de Consumo:** Indicadores de faturamento, pedidos, ticket médio, estoque, movimentações e aba **Consumo & Limites** para estimar uso de disco, RAM, tráfego e chamadas de IA conforme o porte da operação.
+- **Catálogo, Variantes, Estoque e Importador em Lote:**
+  - Cadastro completo de produtos, variantes (SKU, cor, tamanho, custo/compra, preço, preço promocional, peso/dimensões), imagens e histórico auditável de movimentações de estoque (`ENTRY`, `EXIT`, `ADJUSTMENT`, `RESERVATION`, `RELEASE`).
+  - **Importador de Fotos em Lote:** Seleção múltipla de dezenas de fotos (77+ imagens), redimensionamento e compressão WebP no navegador, geração automática de nomes comerciais fictícios e preços/custos com margem segura editáveis antes de salvar, além de limpeza segura em 1 clique para lotes de teste (`[LOTE-TESTE-LIVE]`).
+- **Auditoria de Preços & Proteção de Margem (`Pricing Guard`):**
+  - Cálculo automático de **piso absoluto** (custo + taxas + despesas fixas) e **piso recomendado** (incluindo margem mínima alvo), com controle configurável de acúmulo entre promoção, cupom e oferta de live.
+  - Pré-auditoria automática ao salvar produtos, cupons e ofertas de live, além de auditoria completa sob demanda em lotes e correção assistida.
+- **Sala de Direção da Live Commerce (`LiveDirectorPanel`):**
+  - 3 modos de operação: **Ao Vivo Manual (`LIVE_MANUAL`)**, **Sincronizado ao Tempo do Vídeo (`VIDEO_TIME_AUTO`)** e **Estreia Programada pelo Servidor (`SERVER_PREMIERE_AUTO`)**.
+  - **Distribuidor Inteligente de Storyboard:** Detecta automaticamente a duração do vídeo do YouTube, sugere intervalos em tempos redondos (`AUTO_SMART` ou `CUSTOM_FIXED`), distribui sem repetir peças consecutivas (`SMART_SHUFFLE`, `SEQUENTIAL`, `PING_PONG`), oferece botão **"Limpar tudo"** e seleção direta via checkbox **"Rodar no Storyboard"** nos cards do catálogo.
+  - **Controle de Narração ao Vivo por Voz:** Abertura/fechamento de microfone com medidor de volume (VU meter), mute rápido, limite configurável de ouvintes P2P (`5 / 10 / 20 / 30`), sincronização manual de relógio e aviso claro quando TURN não está configurado.
+  - **Respostas Rápidas e Vendas Direct (WhatsApp/Instagram)** integradas ao fluxo de apresentação.
 - **Gestão de Pedidos, Devoluções e Cupons:** Atualização de status de pagamento/separação/envio, aprovação de trocas/devoluções e regras de cupons (`PERCENT` ou `FIXED`).
-- **Searchy Studio (Editor Visual Modular):** Personalização da página inicial com blocos reordenáveis e redimensionáveis (`50%` ou `100%`), paleta de cores, tipografia, rascunho vs. publicação e versionamento com rollback.
-- **Biblioteca de Mídia:** Upload local de imagens em `/uploads`, deduplicação por hash SHA-256, organização em pastas, tags e ponto focal.
+- **Searchy Studio (Editor Visual Modular):** Personalização da página inicial com blocos reordenáveis, redimensionáveis (`50%` ou `100%`) e ocultáveis individualmente (incluindo SuperOfertas, Categorias, Lançamentos, Lookbook e Live), paleta de cores, tipografia, rascunho vs. publicação e versionamento com rollback.
+- **Biblioteca de Mídia:** Upload local de imagens em `/uploads`, deduplicação por hash SHA-256, organização em pastas (`Alfaiataria`, `Lookbook`, `Banners`, `Tecidos`, `Geral`), tags e ponto focal.
 - **Painel de IA & Embeddings:** Controle granular do uso da API Gemini (ativação por recurso, dimensionalidade `256/768/1536/3072`, limite diário, cache de consultas, delay de reindexação e botão de reindexação do catálogo + teste ao vivo).
 - **Trilha de Auditoria e Equipe:** Logs de ações sensíveis (`audit_logs`) e gerenciamento de usuários pela conta proprietária (`OWNER`).
 
@@ -54,13 +64,14 @@ Plataforma completa de e-commerce D2C (*Direct-to-Consumer*) desenvolvida em arq
 | Camada | Tecnologias |
 | :--- | :--- |
 | **Frontend** | React 19, TypeScript, Vite 8, Tailwind CSS v4, Lucide React, Motion |
-| **Backend** | Node.js 22, Express 4, Zod (validação), SSE (Live Commerce) |
+| **Backend** | Node.js 22, Express 4, Zod (validação), SSE (Live Commerce + sinalização WebRTC) |
+| **Voz em Tempo Real** | WebRTC P2P unilateral (somente voz, sinalização em memória, zero gravação em disco, STUN padrão + TURN opcional) |
 | **Banco de Dados** | PostgreSQL embarcado via `@electric-sql/pglite` (persistido em `./data/searchy-pg`) + Drizzle ORM |
 | **IA & Vetores** | `@google/genai` com modelo `gemini-embedding-2` (texto e imagem) + cache em memória e fallback lexical |
 | **Infra & Deploy** | Docker multi-stage (`node:22-slim`), Docker Compose, Caddy Server (HTTPS automático), DuckDNS, Swap 2 GB |
 
-### Por que Monólito Modular + PGlite?
-Todo o sistema roda em **um único processo Node.js na porta `3000`** (servindo a API `/api/v1/*`, arquivos enviados em `/uploads/*` e o frontend SPA em React). O banco PostgreSQL roda embarcado em disco (`./data/searchy-pg`) sem necessidade de subir um container ou servidor PostgreSQL separado, permitindo operar confortavelmente até em VMs gratuitas com **1 GB de RAM** (como `VM.Standard.E2.1.Micro` da Oracle Cloud).
+### Por que Monólito Modular + PGlite + Vídeo no YouTube + Voz WebRTC P2P?
+Todo o sistema roda em **um único processo Node.js na porta `3000`** (servindo a API `/api/v1/*`, arquivos enviados em `/uploads/*` e o frontend SPA em React). O banco PostgreSQL roda embarcado em disco (`./data/searchy-pg`) sem precisar de um container de banco separado. Na Live Commerce com vídeo gravado + narração ao vivo, o vídeo pesado continua distribuído gratuitamente pelo YouTube enquanto o servidor cuida apenas da sinalização leve em memória e do relógio de sessão, permitindo operar confortavelmente até em VMs gratuitas com **1 GB de RAM** (como `VM.Standard.E2.1.Micro` da Oracle Cloud).
 
 ---
 
@@ -68,41 +79,57 @@ Todo o sistema roda em **um único processo Node.js na porta `3000`** (servindo 
 
 ```text
 .
-├── server.ts                      # Ponto de entrada Express + Vite (dev) / estáticos (prod)
-├── package.json                   # Dependências e scripts NPM
-├── tsconfig.json                  # Configuração TypeScript
-├── vite.config.ts                 # Configuração Vite + Tailwind
-├── Dockerfile                     # Build multi-stage otimizado para baixa RAM
-├── docker-compose.yml             # Serviço searchy-app com volumes ./data e ./uploads
-├── deploy.sh                      # Script único assistido e idempotente para VM Ubuntu 24.04
-├── backup.sh                      # Snapshot consistente de ./data e ./uploads (retenção 7 dias)
-├── configdns.sh                   # Configurador independente de DuckDNS + Caddy SSL
-├── .env.example                   # Modelo das variáveis de ambiente
+├── server.ts                          # Ponto de entrada Express + Vite (dev) / estáticos (prod)
+├── package.json                       # Dependências e scripts NPM
+├── tsconfig.json                      # Configuração TypeScript
+├── vite.config.ts                     # Configuração Vite + Tailwind
+├── Dockerfile                         # Build multi-stage otimizado para baixa RAM
+├── docker-compose.yml                 # Serviço searchy-app com volumes ./data e ./uploads
+├── deploy.sh                          # Script único assistido e idempotente para VM Ubuntu 24.04
+├── backup.sh                          # Snapshot consistente de ./data e ./uploads (retenção 7 dias)
+├── configdns.sh                       # Configurador independente de DuckDNS + Caddy SSL
+├── .env.example                       # Modelo das variáveis de ambiente
+├── usecase.md                         # Especificação de Casos de Uso (UC-01 a UC-08)
 ├── infrastructure/
-│   ├── docker-compose.yml         # Modelo de infraestrutura
-│   ├── oracle-cloud-deploy.md     # Guia de provisionamento na Oracle Cloud
-│   └── database/                  # Artefatos auxiliares de banco
-├── public/                        # Arquivos públicos estáticos
+│   ├── docker-compose.yml             # Modelo alternativo de infraestrutura
+│   ├── oracle-cloud-deploy.md         # Guia completo de provisionamento na Oracle Cloud
+│   └── database/                      # Artefatos auxiliares de banco
+├── public/                            # Arquivos públicos estáticos
 └── src/
-    ├── App.tsx                    # Orquestração da vitrine e navegação principal
-    ├── main.tsx                   # Bootstrap React
-    ├── index.css                  # Estilos globais (Tailwind CSS v4)
-    ├── assets/images/             # Imagens locais do catálogo, banners e lookbook
+    ├── App.tsx                        # Orquestração da vitrine e navegação principal
+    ├── main.tsx                       # Bootstrap React
+    ├── index.css                      # Estilos globais (Tailwind CSS v4)
+    ├── assets/images/                 # Imagens locais do catálogo, banners e lookbook
     ├── db/
-    │   ├── index.ts               # Inicialização do PGlite e criação automática de tabelas
-    │   ├── schema.ts              # Schema relacional Drizzle ORM (23 tabelas)
-    │   └── seed.ts                # Seed inicial e sincronização idempotente de catálogo/marca
+    │   ├── index.ts                   # Inicialização do PGlite e migrações idempotentes automáticas
+    │   ├── schema.ts                  # Schema relacional Drizzle ORM
+    │   └── seed.ts                    # Seed inicial e sincronização idempotente de catálogo/marca
     ├── shared/
-    │   └── domain/                # Contratos, money (centavos), Studio e configs de Embedding
+    │   └── domain/
+    │       ├── embeddingConfig.ts     # Configurações de embeddings Gemini
+    │       ├── liveStoryboard.ts      # Distribuidor inteligente de storyboard e resolução por tempo
+    │       ├── liveVoice.ts           # Contratos de narração WebRTC e relógio de sessão
+    │       ├── money.ts               # Operações monetárias seguras em centavos
+    │       ├── pricingAudit.ts        # Regras de piso absoluto, margem mínima e diagnóstico financeiro
+    │       ├── result.ts              # Tipo Result para fluxo funcional
+    │       └── studio.ts              # Contratos de blocos modulares do Searchy Studio
     ├── server/
-    │   ├── auth/                  # Hash de senha, tokens HMAC persistentes e RBAC
-    │   ├── middleware/            # Autenticação opcional/obrigatória e tratamento de erros
-    │   ├── routes/api.router.ts   # Rotas REST + SSE da loja, admin, studio, live e IA
-    │   └── services/              # Serviço de embeddings Gemini e utilitários de domínio
+    │   ├── auth/                      # Hash de senha, tokens HMAC persistentes e RBAC
+    │   ├── middleware/                # Autenticação opcional/obrigatória e tratamento de erros
+    │   ├── routes/api.router.ts       # Rotas REST + SSE da loja, admin, studio, live, voz, auditoria e IA
+    │   └── services/
+    │       ├── embedding.service.ts           # Indexação e busca vetorial/visual Gemini
+    │       ├── liveVoiceSignaling.service.ts  # Sinalização WebRTC P2P em memória + relógio de sessão
+    │       ├── pricingAudit.service.ts        # Auditoria financeira em lotes e correção assistida
+    │       ├── pricingGuard.service.ts        # Proteção de margem em tempo real (admin e checkout)
+    │       └── usageEstimator.service.ts      # Estimador de recursos, disco, banda e IA
     └── ui/
-        ├── types.ts               # Tipagens do frontend
-        ├── hooks/                 # Hooks React
-        └── components/            # Componentes da vitrine, checkout, studio, live e admin
+        ├── types.ts                   # Tipagens do frontend
+        ├── hooks/                     # Hooks React
+        └── components/                # Vitrine, Checkout, Studio, Admin, LiveDirectorPanel,
+                                       # SmartStoryboardBuilder, LiveVoiceHostControl,
+                                       # LiveVoiceListenerBar, PricingAuditPanel,
+                                       # BulkPhotoProductImporter, UsageEstimatorPanel, etc.
 ```
 
 ---
@@ -120,6 +147,11 @@ Crie um arquivo `.env` na raiz a partir do `.env.example` (em produção, o `dep
 | `AUTH_SECRET` | Sim (prod) | Segredo (mín. 16 caracteres) usado para assinar sessões de login entre reinicializações. |
 | `ADMIN_PASSCODE` | Opcional | Senha mestra de emergência para acesso direto da conta `OWNER`. |
 | `STORAGE_PATH` | Não | Caminho customizado para armazenar uploads (padrão: `./uploads`). |
+| `WEBRTC_TURN_URL` | Opcional | URL de servidor TURN (ex.: `turn:seu-turn.exemplo.com:3478`) para redes móveis/NAT restrito na narração de voz. |
+| `WEBRTC_TURN_USERNAME` | Opcional | Usuário do servidor TURN (só ativado quando as 3 variáveis `WEBRTC_TURN_*` estão preenchidas). |
+| `WEBRTC_TURN_CREDENTIAL` | Opcional | Credencial/senha do servidor TURN (nunca exibida no painel; opcional). |
+
+> **Sobre WebRTC TURN:** As três variáveis `WEBRTC_TURN_*` são **opcionais** e não bloqueiam a inicialização quando vazias. Sem TURN configurado, o sistema usa servidores STUN públicos para conexões P2P diretas sem custo adicional e exibe apenas o aviso *"TURN não configurado; conexões P2P serão utilizadas quando possível."* no painel da Live.
 
 ---
 
@@ -142,7 +174,7 @@ cp .env.example .env
 npm run dev
 ```
 
-Na primeira inicialização, o sistema cria automaticamente o banco PGlite em `./data/searchy-pg`, aplica todas as tabelas e popula o catálogo inicial, categorias, lookbooks, sessão de Live e configurações padrão.
+Na primeira inicialização, o sistema cria automaticamente o banco PGlite em `./data/searchy-pg`, aplica todas as tabelas e migrações idempotentes e popula o catálogo inicial, categorias, lookbooks, sessão de Live e configurações padrão.
 
 ### Modo Produção Local
 ```bash
@@ -160,7 +192,7 @@ A aplicação ficará disponível em `http://localhost:3000` com persistência e
 
 ## Deploy Automatizado (Docker & Oracle Cloud VM)
 
-O repositório inclui o script **`deploy.sh`**, projetado para subir ou atualizar a loja em servidores **Ubuntu 24.04** (incluindo instâncias gratuitas **Oracle Cloud Always Free `VM.Standard.E2.1.Micro`** de 1 GB RAM) de forma **assistida e idempotente**:
+O repositório inclui o script **`deploy.sh`**, projetado para subir ou atualizar a loja em servidores **Ubuntu 24.04** (incluindo instâncias gratuitas **Oracle Cloud Always Free `VM.Standard.E2.1.Micro`** de 1 GB RAM ou **`VM.Standard.A1.Flex`**) de forma **assistida e idempotente**:
 
 O que o `deploy.sh` faz automaticamente:
 1. Instala pacotes base (`curl`, `git`, `jq`, `ca-certificates`, `unzip`) e configura **Swap de 2 GB** caso não exista.
@@ -182,19 +214,24 @@ sudo bash deploy.sh
 ### Atualizando a VM após novos commits no Git
 ```bash
 cd /opt/searchy
+sudo bash backup.sh      # Recomendado antes de atualizações importantes
 sudo git pull
 sudo bash deploy.sh
 ```
-> **Importante na Oracle Cloud:** No painel da VCN (*Security List → Ingress Rules*), libere entradas TCP nas portas **80** e **443** (`0.0.0.0/0`) para que o domínio DuckDNS e a emissão do certificado SSL Let's Encrypt funcionem corretamente.
+> **Guia completo da Oracle Cloud:** Veja [infrastructure/oracle-cloud-deploy.md](./infrastructure/oracle-cloud-deploy.md) para detalhes de Security List (portas 80/443), escolha de Shape (1 GB vs ARM Ampere), DuckDNS/Caddy e recomendações de WebRTC P2P vs SFU.
 
 ---
 
-## Backup e Persistência
+## Backup, Persistência e Atualizações Seguras
 
-Todos os dados vivos da aplicação ficam fora do container em duas pastas montadas como volume:
+Todos os dados vivos da aplicação ficam **fora do container**, em duas pastas montadas como volume no `docker-compose.yml`:
 - `./data/searchy-pg` — Banco de dados PostgreSQL (PGlite) completo.
-- `./uploads` — Imagens enviadas pela Biblioteca de Mídia e produtos cadastrados.
+- `./uploads` — Imagens enviadas pela Biblioteca de Mídia, produtos e importação em lote.
 
+### Segurança ao atualizar o sistema
+Ao rodar `git pull && sudo bash deploy.sh`, o script **não apaga** `./data`, `./uploads` nem `.env`. Na subida da nova versão, `src/db/index.ts` aplica apenas migrações idempotentes (`CREATE TABLE IF NOT EXISTS` e `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`), mantendo produtos, pedidos, clientes e mídias preservados. Ainda assim, recomenda-se executar `sudo bash backup.sh` antes de atualizações grandes.
+
+### Snapshots com `backup.sh`
 O script **`backup.sh`** realiza snapshots seguros:
 - Pausa brevemente o container (`< 2s`) para garantir consistência em disco do PGlite.
 - Compacta `./data` e `./uploads` em `./backups/searchy-state-YYYYMMDD-HHMMSS.tar.gz`.
@@ -214,10 +251,10 @@ O sistema possui 4 níveis de permissão:
 
 | Perfil | Permissões Principais |
 | :--- | :--- |
-| **`OWNER`** | Acesso total: configurações da loja, gestão de equipe (`users`), auditoria (`audit_logs`), catálogo, pedidos, Studio, IA e Live. |
-| **`EDITOR`** | Gestão de catálogo, categorias, cupons, mídia, lookbook, Searchy Studio, IA & Embeddings e Live Commerce. |
-| **`OPERATOR`** | Operação de pedidos, estoque, trocas/devoluções e controle da Live Commerce. |
-| **`CUSTOMER`** | Compras, checkout, wishlist, pedidos próprios, solicitações de troca e avaliações. |
+| **`OWNER`** | Acesso total: configurações da loja, auditoria de preços, gestão de equipe (`users`), logs (`audit_logs`), consumo/limites, catálogo, pedidos, Studio, IA e Live. |
+| **`EDITOR`** | Gestão de catálogo (incluindo importação em lote), categorias, cupons, mídia, lookbook, Searchy Studio, auditoria de preços, IA & Embeddings e Live Commerce. |
+| **`OPERATOR`** | Operação de pedidos, estoque, trocas/devoluções e controle operacional da Live Commerce (incluindo narração de voz). |
+| **`CUSTOMER`** | Compras, checkout, wishlist, pedidos próprios, solicitações de troca, avaliações e participação como espectador/ouvinte na Live. |
 
 ### Como assumir a conta Proprietária (`OWNER`)
 Por segurança, **não existem senhas de administrador hardcoded no código**:
@@ -226,21 +263,33 @@ Por segurança, **não existem senhas de administrador hardcoded no código**:
 
 ---
 
-## Live Commerce, IA & Cupons Iniciais
+## Live Commerce, Auditoria de Preços, Lote & IA
 
-### Live Commerce
-- Acesse **Admin → Live Commerce** para colar o link de qualquer transmissão ao vivo ou vídeo do YouTube, editar título/mensagem fixada, alternar o status (`LIVE`, `UPCOMING`, `ENDED`), conversar no chat como apresentadora e clicar em **Disparar Oferta** em qualquer peça para aplicar desconto relâmpago instantaneamente na tela de todos os espectadores conectados.
-- O sistema já inicia com uma sessão demonstrativa configurada (`live-main-1`) pronta para testes — lembre-se de substituir o link do YouTube placeholder antes de uma apresentação oficial.
+### Live Commerce — Sala de Direção, Storyboard Inteligente e Voz ao Vivo
+- Acesse **Gestão → Ao Vivo** para colar o link de uma transmissão ao vivo ou de um vídeo gravado do YouTube, editar título/mensagem fixada, alternar o status (`LIVE`, `UPCOMING`, `ENDED`) e escolher o modo de sincronização:
+  - **`LIVE_MANUAL`:** A apresentadora dispara qualquer peça manualmente com **Disparar Agora**.
+  - **`VIDEO_TIME_AUTO`:** As peças aparecem e somem automaticamente conforme o tempo do vídeo (`startSeconds`–`endSeconds`) usando o **Distribuidor Inteligente de Storyboard**.
+  - **`SERVER_PREMIERE_AUTO`:** O servidor conduz a estreia sincronizada pelo relógio oficial de início.
+- **Seleção de peças para o Storyboard:** Marque o checkbox **"Rodar no Storyboard"** diretamente nos cards do catálogo (ou use **"+ Selecionar visíveis"**, **"Limpar seleção"** e **"Limpar tudo"**) e clique em gerar plano em tempos redondos com base na duração real detectada do vídeo.
+- **Narração ao Vivo por Voz (WebRTC P2P):** No bloco de voz da Sala de Direção, a apresentadora abre o microfone e o cliente apenas ouve clicando em **"Ouvir apresentadora"** (com redução automática do áudio do YouTube enquanto ela fala). Recomenda-se iniciar testes com **5–10 ouvintes** na VM de 1 GB e escalar progressivamente até **20–30 ouvintes** antes de avaliar um servidor SFU dedicado.
+
+### Importador de Fotos em Lote (Catálogo & Testes de Live)
+- Em **Gestão → Produtos**, clique em **"Importar Fotos em Lote"** (também disponível no topo da tela **Cadastrar Novo Produto**).
+- Selecione várias fotos de uma só vez (ex.: 77 peças); o navegador redimensiona e comprime em WebP, gera nomes comerciais fictícios e preços/custos dentro de margem segura para revisão inline e grava em lotes de até 25 itens.
+- Produtos criados como lote de teste recebem o marcador `[LOTE-TESTE-LIVE]` e podem ser removidos em 1 clique sem afetar pedidos existentes.
+
+### Auditoria de Preços & Proteção de Margem
+- Em **Gestão → Auditoria de Preços**, configure taxas médias de pagamento, despesas fixas, margem mínima desejada, regras de acúmulo (promoção + cupom + live) e se o checkout deve **bloquear** ou **alertar** quando um preço cair abaixo do piso.
+- Rode a **Auditoria Completa** sob demanda para identificar SKUs, cupons ou ofertas de live fora do piso e aplicar correções assistidas.
 
 ### Cupons Pré-cadastrados (Seed)
 - `BEMVINDO10` — 10% de desconto (pedido mínimo R$ 150,00; teto R$ 100,00).
 - `PRIMEIRACOMPRA` — R$ 40,00 de desconto fixo (pedido mínimo R$ 250,00).
 - `LINHO15` — 15% de desconto (pedido mínimo R$ 350,00; teto R$ 150,00).
-- *(Nota: o banner da Live menciona `LIVE20` apenas como texto ilustrativo; caso queira aceitar esse código no checkout além do desconto automático do card da Live, cadastre `LIVE20` na aba **Cupons** do Admin.)*
 
 ### Reindexação de Embeddings (IA)
 - Ao cadastrar ou editar produtos, o sistema indexa vetores automaticamente se `autoIndexOnSave` estiver ativo e `GEMINI_API_KEY` estiver configurada.
-- Também é possível reindexar todo o catálogo manualmente em **Admin → IA & Embeddings**.
+- Também é possível reindexar todo o catálogo manualmente em **Gestão → IA & Embeddings**.
 
 ---
 
@@ -248,13 +297,16 @@ Por segurança, **não existem senhas de administrador hardcoded no código**:
 
 | Grupo | Exemplos de Rotas |
 | :--- | :--- |
-| **Saúde & Loja** | `GET /health`, `GET /store-settings`, `GET /studio/published` |
+| **Saúde & Loja** | `GET /health`, `GET /store-settings`, `GET /studio/published`, `GET /app/live/manifest` |
 | **Autenticação** | `GET /auth/status`, `POST /auth/claim-owner`, `POST /auth/register`, `POST /auth/login`, `POST /auth/logout`, `GET /auth/me` |
 | **Catálogo & Busca** | `GET /categories`, `GET /products`, `GET /products/:slug`, `GET /products/:slug/recommendations` |
 | **IA & Embeddings** | `POST /search/semantic`, `POST /search/visual`, `GET /admin/embeddings/status`, `POST /admin/embeddings/reindex` |
 | **Checkout & Pós-venda** | `POST /shipping/calculate`, `POST /coupons/validate`, `POST /checkout/reserve`, `POST /checkout/orders`, `POST /payments/simulate-confirm`, `GET /customer/orders`, `POST /orders/lookup`, `POST /returns` |
-| **Live Commerce** | `GET /live/current`, `GET /live/stream` (SSE), `POST /live/chat`, `POST /live/react`, `PUT /admin/live/session`, `POST /admin/live/highlight` |
-| **Admin & Studio** | `/admin/products`, `/admin/orders`, `/admin/coupons`, `/admin/media`, `/admin/lookbook`, `/admin/studio/*`, `/admin/users`, `/admin/audit-logs` |
+| **Live Commerce & Storyboard** | `GET /live/current`, `GET /live/stream` (SSE), `POST /live/chat`, `POST /live/react`, `PUT /admin/live/session`, `POST /admin/live/highlight`, `POST /admin/live/premiere/start`, `GET/POST/PUT/DELETE /admin/live/storyboard*` |
+| **Narração por Voz (WebRTC)** | `GET /live/voice/state`, `POST /live/voice/join`, `GET /live/voice/listener-stream`, `POST /live/voice/signal`, `POST /live/voice/leave`, `POST /admin/live/voice/start`, `POST /admin/live/voice/sync`, `POST /admin/live/voice/signal`, `POST /admin/live/voice/stop`, `GET /admin/live/voice/host-stream` |
+| **Importação em Lote** | `POST /admin/products/bulk-import`, `DELETE /admin/products/bulk-cleanup-demo` |
+| **Auditoria de Preços** | `GET/PUT /admin/pricing-audit/policy`, `POST /admin/pricing-audit/run`, `POST /admin/pricing-audit/auto-fix`, `GET /admin/pricing-audit/runs` |
+| **Admin, Studio & Consumo** | `/admin/products`, `/admin/orders`, `/admin/coupons`, `/admin/media`, `/admin/lookbook`, `/admin/studio/*`, `/admin/usage/*`, `/admin/users`, `/admin/audit-logs` |
 
 ---
 
