@@ -42,14 +42,15 @@ Este documento especifica os principais **Casos de Uso (Use Cases)** da platafor
 - **Pré-condições:** Sessão de live ativa (`live-main-1`) configurada em **Gestão → Ao Vivo**.
 
 ### Fluxo Principal (Caminho Feliz):
-1. Na **Sala de Direção (Gestão → Ao Vivo)**, a equipe cola o link do vídeo/live do YouTube e escolhe o modo de operação: **Ao Vivo Manual (`LIVE_MANUAL`)**, **Tempo do Vídeo (`VIDEO_TIME_AUTO`)** ou **Estreia pelo Servidor (`SERVER_PREMIERE_AUTO`)**.
+1. Após fazer login como equipe pelo botão **Entrar** (ou pela rota `/gestao`), o diretor acessa a **Sala de Direção (Gestão → Ao Vivo)**, cola o link do vídeo/live do YouTube e escolhe o modo de operação: **Ao Vivo Manual (`LIVE_MANUAL`)**, **Tempo do Vídeo (`VIDEO_TIME_AUTO`)** ou **Estreia pelo Servidor (`SERVER_PREMIERE_AUTO`)**.
 2. Para transmissões com roteiro, a equipe marca os checkboxes **"Rodar no Storyboard"** nos cards do catálogo (ou usa **"+ Selecionar visíveis"** / **"Limpar tudo"**). O **Distribuidor Inteligente** detecta automaticamente a duração do vídeo do YouTube, sugere intervalos em tempos redondos (`AUTO_SMART` ou `CUSTOM_FIXED`) e gera a linha do tempo proporcional sem repetir peças em sequência.
-3. O cliente acessa a Live na loja, visualiza o player do YouTube, contador de espectadores, mensagem fixada, chat e botões de reação (❤️, 🔥, ✨) sincronizados via SSE (`/api/v1/live/stream`).
+3. O cliente acessa a Live na loja, clica em **Assistir Live** sobre a capa do vídeo (carregando o embed oficial `www.youtube.com/embed` com `referrerPolicy` anti-bot) e acompanha contador de espectadores, mensagem fixada, chat e reações (❤️, 🔥, ✨) sincronizados via SSE (`/api/v1/live/stream`).
 4. No modo manual, a apresentadora clica em **"Disparar Agora"** em qualquer peça; nos modos automáticos, o card da peça aparece e desaparece automaticamente na janela configurada (`startSeconds`–`endSeconds`, exibida como `MM:SS–MM:SS`).
 5. O cliente vê o preço com desconto relâmpago da live e clica em **+ Sacola** ou **Comprar Agora** sem interromper o vídeo.
 
 ### Fluxos Alternativos / Exceções:
 - **Conexão SSE interrompida:** O navegador reconecta automaticamente de forma transparente.
+- **Aviso anti-bot ou confirmação manual do YouTube:** O botão de ativar som só aparece após confirmação real de reprodução, e o cliente pode clicar em **Destravar Player** na barra inferior para interagir diretamente com o player do YouTube.
 - **Duração do vídeo não detectada automaticamente:** O diretor pode informar manualmente a duração ou o passo fixo em segundos e recalcular a linha do tempo.
 - **Fim da janela de exibição (`endSeconds`) atingido:** O card flutuante de oferta é ocultado automaticamente até a próxima cena programada ou disparo manual.
 

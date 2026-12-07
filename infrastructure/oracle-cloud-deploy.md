@@ -97,7 +97,7 @@ docker compose logs -f searchy-app
 ## 6. Live Commerce + Voz WebRTC P2P na VM de 1 GB
 
 A arquitetura de **vídeo gravado no YouTube + narração ao vivo por voz WebRTC** foi desenhada especificamente para operar com folga na VM gratuita de 1 OCPU / 1 GB RAM:
-- **Zero tráfego de vídeo na VM:** O vídeo é entregue diretamente pelo YouTube.
+- **Zero tráfego de vídeo na VM:** O vídeo é entregue diretamente pelo YouTube (`www.youtube.com/embed` com `referrerPolicy="strict-origin-when-cross-origin"`, capa **Assistir Live** sob clique para evitar bloqueio anti-bot e botão **Destravar Player** na barra de controle).
 - **Zero gravação em disco e zero I/O de áudio:** O servidor atua apenas na sinalização em memória e no relógio oficial de sessão.
 - **Cliente somente ouvinte (`recvonly`):** Apenas a apresentadora envia áudio; os clientes nunca capturam microfone.
 - **Escala recomendada na VM de 1 GB:** Comece validando com **5 a 10 ouvintes** (limite padrão no painel), avance progressivamente para **20–30 ouvintes** conforme o upload da apresentadora e só avalie migrar para um **SFU** dedicado (ou para uma VM `A1.Flex`) quando houver demanda real acima dessa faixa.
@@ -111,3 +111,11 @@ WEBRTC_TURN_CREDENTIAL=
 ```
 - **Vazias (padrão):** O sistema usa servidores STUN públicos gratuitamente para conexões P2P diretas e informa no painel apenas *"TURN não configurado; conexões P2P serão utilizadas quando possível."*
 - **Todas as 3 preenchidas:** O backend inclui automaticamente o servidor TURN na configuração WebRTC para melhorar a taxa de conexão em redes 4G/corporativas com NAT restrito, sem expor credenciais no painel administrativo.
+
+---
+
+## 7. Acesso Administrativo em Produção
+
+- Na vitrine pública, o botão **Gestão** permanece oculto para visitantes e clientes comuns; no topo da loja fica apenas o botão **Entrar** (e **Perfil** no celular).
+- Para gerenciar a loja, faça login com uma conta `OWNER`, `EDITOR` ou `OPERATOR` pelo botão **Entrar** (o botão **Gestão** aparece automaticamente após o login) ou acesse diretamente `https://seudominio/gestao`.
+- Em uma instalação zerada, o fluxo de primeiro acesso (`claim-owner`) permite criar a conta `OWNER` com senha forte sem nenhuma credencial hardcoded no código.
