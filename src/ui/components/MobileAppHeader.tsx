@@ -24,6 +24,9 @@ interface MobileAppHeaderProps {
   storeSettings?: StoreSettings | null;
   categories?: CategoryItem[];
   onOpenLive?: () => void;
+  showAchadinhosNav?: boolean;
+  isAchadinhosActive?: boolean;
+  onOpenAchadinhos?: () => void;
   onOpenCart?: () => void;
   cartCount?: number;
   onVisualSearch?: (payload: VisualSearchRequestPayload) => void;
@@ -56,6 +59,9 @@ export const MobileAppHeader: React.FC<MobileAppHeaderProps> = ({
   storeSettings,
   categories = [],
   onOpenLive,
+  showAchadinhosNav = false,
+  isAchadinhosActive = false,
+  onOpenAchadinhos,
   onOpenCart,
   cartCount = 0,
   onVisualSearch,
@@ -205,6 +211,18 @@ export const MobileAppHeader: React.FC<MobileAppHeaderProps> = ({
                 {item.label}
               </button>
             ))}
+            {showAchadinhosNav && onOpenAchadinhos && (
+              <button
+                onClick={onOpenAchadinhos}
+                className={`whitespace-nowrap shrink-0 py-1 border-b transition-colors cursor-pointer ${
+                  isAchadinhosActive
+                    ? 'text-[#171717] border-[#171717] font-semibold'
+                    : 'border-transparent hover:text-[#171717] hover:border-[#A58B64]'
+                }`}
+              >
+                Achadinhos
+              </button>
+            )}
             {onOpenLive && (
               <button
                 onClick={onOpenLive}
@@ -216,6 +234,18 @@ export const MobileAppHeader: React.FC<MobileAppHeaderProps> = ({
           </nav>
 
           <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            {showAchadinhosNav && onOpenAchadinhos && (
+              <button
+                onClick={onOpenAchadinhos}
+                className={`md:hidden px-2 py-1 text-[11px] font-semibold tracking-wider uppercase border rounded-sm whitespace-nowrap shrink-0 cursor-pointer ${
+                  isAchadinhosActive
+                    ? 'bg-[#171717] text-[#F8F6F1] border-[#171717]'
+                    : 'text-[#171717] border-[var(--searchy-border-strong)] bg-[#FFFDF9]'
+                }`}
+              >
+                Achadinhos
+              </button>
+            )}
             {onOpenLive && (
               <button
                 onClick={onOpenLive}

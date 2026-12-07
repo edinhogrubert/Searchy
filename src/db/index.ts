@@ -277,10 +277,33 @@ CREATE TABLE IF NOT EXISTS live_sessions (
 );
 
 ALTER TABLE live_sessions ADD COLUMN IF NOT EXISTS playback_mode TEXT NOT NULL DEFAULT 'LIVE_MANUAL';
+ALTER TABLE live_sessions ADD COLUMN IF NOT EXISTS active_highlight_type TEXT NOT NULL DEFAULT 'PRODUCT';
+ALTER TABLE live_sessions ADD COLUMN IF NOT EXISTS active_achadinho_id TEXT;
 ALTER TABLE live_sessions ADD COLUMN IF NOT EXISTS active_scene_id TEXT;
 ALTER TABLE live_sessions ADD COLUMN IF NOT EXISTS storyboard JSONB NOT NULL DEFAULT '[]'::jsonb;
 ALTER TABLE live_sessions ADD COLUMN IF NOT EXISTS quick_replies JSONB NOT NULL DEFAULT '[]'::jsonb;
 ALTER TABLE live_sessions ADD COLUMN IF NOT EXISTS timeline_started_at TIMESTAMPTZ;
+
+CREATE TABLE IF NOT EXISTS achadinhos (
+  id TEXT PRIMARY KEY,
+  code TEXT NOT NULL UNIQUE,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  category_tag TEXT NOT NULL DEFAULT '',
+  image_url TEXT NOT NULL DEFAULT '',
+  price_label TEXT NOT NULL DEFAULT '',
+  source_label TEXT NOT NULL DEFAULT 'Loja parceira',
+  coupon_code TEXT NOT NULL DEFAULT '',
+  destination_type TEXT NOT NULL DEFAULT 'EXTERNAL' CHECK (destination_type IN ('EXTERNAL', 'INTERNAL_PRODUCT')),
+  destination_url TEXT NOT NULL,
+  click_count INTEGER NOT NULL DEFAULT 0 CHECK (click_count >= 0),
+  live_click_count INTEGER NOT NULL DEFAULT 0 CHECK (live_click_count >= 0),
+  page_click_count INTEGER NOT NULL DEFAULT 0 CHECK (page_click_count >= 0),
+  is_published BOOLEAN NOT NULL DEFAULT TRUE,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
 
 CREATE TABLE IF NOT EXISTS live_chat_messages (
   id TEXT PRIMARY KEY,
@@ -388,6 +411,8 @@ CREATE INDEX IF NOT EXISTS idx_inv_movements_created ON inventory_movements(crea
 CREATE INDEX IF NOT EXISTS idx_editorial_status ON editorial_posts(status, created_at DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_wishlist_user_product ON wishlist_items(user_id, product_id);
 CREATE INDEX IF NOT EXISTS idx_product_embeddings_status ON product_embeddings(status);
+CREATE INDEX IF NOT EXISTS idx_achadinhos_published ON achadinhos(is_published, is_active, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_achadinhos_clicks ON achadinhos(click_count DESC);
 `;
 
 export async function ensureDatabaseReady(): Promise<void> {

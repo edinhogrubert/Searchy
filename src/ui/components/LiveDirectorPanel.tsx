@@ -2,34 +2,24 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   Radio,
   Tv,
-  Zap,
   Send,
   Trash2,
   X,
-  Search,
   Clock,
   Play,
   Pause,
   SkipForward,
   Rocket,
-  Plus,
-  ArrowUp,
-  ArrowDown,
-  Copy,
-  Check,
-  MessageCircle,
-  Smartphone,
-  ShoppingBag,
   Users,
   Heart,
   RefreshCw,
-  Edit3,
-  ExternalLink,
-  Sliders,
+  ShoppingBag,
   Sparkles,
-  Wand2,
+  Mic,
+  MicOff,
+  Sliders,
+  BarChart3,
 } from 'lucide-react';
-import { formatBRL } from '../../shared/domain/money.ts';
 import {
   DEFAULT_LIVE_QUICK_REPLIES,
   LivePlaybackMode,
@@ -40,9 +30,22 @@ import {
   formatSecondsToMMSS,
   parseMMSSToSeconds,
 } from '../../shared/domain/liveStoryboard.ts';
-import { LiveSaleRecord, LiveSessionData, StoreSettings } from '../types.ts';
-import { SmartStoryboardBuilder } from './SmartStoryboardBuilder.tsx';
+import { buildAchadinhoDirectLink } from '../../shared/domain/liveHighlight.ts';
+import {
+  AchadinhoRecord,
+  LiveSaleRecord,
+  LiveSessionData,
+  StoreSettings,
+} from '../types.ts';
 import { LiveVoiceHostControl } from './LiveVoiceHostControl.tsx';
+import {
+  HighlightUndoSnapshot,
+  LiveOperateHighlightCard,
+} from './live/LiveOperateHighlightCard.tsx';
+import { LivePrepareSection } from './live/LivePrepareSection.tsx';
+import { LiveResultsSection } from './live/LiveResultsSection.tsx';
+
+type DirectorMode = 'OPERATE' | 'PREPARE' | 'RESULTS';
 
 interface LiveDirectorPanelProps {
   liveSession: LiveSessionData | null;
@@ -87,6 +90,17 @@ export const LiveDirectorPanel: React.FC<LiveDirectorPanelProps> = ({
   showNotification,
   onRefreshLive,
 }) => {
+  // Modo de navegação da Sala de Direção (padrão: Operar agora)
+  const [directorMode, setDirectorMode] = useState<DirectorMode>('OPERATE');
+  const [confirmEndLive, setConfirmEndLive] = useState(false);
+
+  // Estado ao vivo do microfone WebRTC (para faixa de aviso quando fora de Operar agora)
+  const [voiceBroadcastState, setVoiceBroadcastState] = useState({
+    active: false,
+    isMuted: false,
+    connectedListeners: 0,
+  });
+
   // Config geral
   const [titleInput, setTitleInput] = useState(liveSession?.title || '');
   const [youtubeUrlInput, setYoutubeUrlInput] = useState(
@@ -129,7 +143,7 @@ export const LiveDirectorPanel: React.FC<LiveDirectorPanelProps> = ({
   const [chatFilter, setChatFilter] = useState<'ALL' | 'CUSTOMERS'>('ALL');
   const [sendingChat, setSendingChat] = useState(false);
 
-  // Monitor de Vídeo do Diretor (rastreia tempo em MM:SS e duração do player YouTube)
+  // Monitor de Vídeo do Diretor (mantido montado ao alternar abas)
   const monitorIframeRef = useRef<HTMLIFrameElement>(null);
   const storyboardSectionRef = useRef<HTMLDivElement>(null);
   const [monitorSeconds, setMonitorSeconds] = useState<number>(0);
@@ -147,15 +161,18 @@ export const LiveDirectorPanel: React.FC<LiveDirectorPanelProps> = ({
   // Catálogo override
   const [catalogSearch, setCatalogSearch] = useState('');
 
-  // Vendas & App Manifest
+  // Vendas & App Manifest (manifesto carregado sob demanda, não em polling)
   const [sales, setSales] = useState<LiveSaleRecord[]>([]);
   const [activeReservationsCount, setActiveReservationsCount] = useState(0);
   const [loadingSales, setLoadingSales] = useState(false);
   const [appManifest, setAppManifest] = useState<any | null>(null);
-  const [showAppIntegration, setShowAppIntegration] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
-  // Sincroniza campos quando liveSession recarrega do servidor
+  // Achadinhos da curadoria + Desfazer destaque (8s)
+  const [achadinhos, setAchadinhos] = useState<AchadinhoRecord[]>([]);
+  const [undoSnapshot, setUndoSnapshot] = useState<HighlightUndoSnapshot | null>(null);
+  const undoTimerRef = useRef<number | null>(null);
+
   useEffect(() => {
     if (!liveSession) return;
     setTitleInput(liveSession.title || '');
@@ -177,7 +194,6 @@ export const LiveDirectorPanel: React.FC<LiveDirectorPanelProps> = ({
     }
   }, [products, sceneProductId]);
 
-  // Inicializa peças-base do Distribuidor Inteligente a partir do storyboard salvo (ou primeiras 4 peças)
   useEffect(() => {
     if (initializedSmartItems || products.length === 0) return;
     const seen = new Set<string>();
@@ -250,12 +266,11 @@ export const LiveDirectorPanel: React.FC<LiveDirectorPanelProps> = ({
         }
       }
       if (toAdd.length === 0) return prev;
-      showNotification(`${toAdd.length} peça(s) adicionada(s) às peças para rodar no Storyboard!`);
+      showNotification(`${toAdd.length} peça(s) adicionada(s) ao Storyboard.`);
       return [...prev, ...toAdd];
     });
   };
 
-  // Contador local de estreia quando SERVER_PREMIERE_AUTO está ativo
   useEffect(() => {
     if (playbackMode !== 'SERVER_PREMIERE_AUTO' || !liveSession?.timelineStartedAt) return;
     const startedMs = new Date(liveSession.timelineStartedAt).getTime();
@@ -269,14 +284,12 @@ export const LiveDirectorPanel: React.FC<LiveDirectorPanelProps> = ({
 
   const detectedYoutubeId = extractYoutubeIdClient(youtubeUrlInput);
 
-  // Zera duração/tempo detectado quando o administrador troca o vídeo do YouTube
   useEffect(() => {
     setMonitorDurationSeconds(0);
     setMonitorSeconds(0);
     setMonitorPlaying(false);
   }, [detectedYoutubeId]);
 
-  // Escuta tempo atual e duração total do player YouTube do Monitor do Diretor
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       if (typeof event.data !== 'string') return;
@@ -312,19 +325,13 @@ export const LiveDirectorPanel: React.FC<LiveDirectorPanelProps> = ({
     return () => clearInterval(t);
   }, [monitorPlaying]);
 
-  const fetchSalesAndManifest = useCallback(async () => {
+  const fetchSales = useCallback(async () => {
     setLoadingSales(true);
     try {
-      const [resSales, resManifest] = await Promise.all([
-        authFetch('/api/v1/admin/live/sales').then((r) => r.json()),
-        authFetch('/api/v1/app/live/manifest').then((r) => r.json()),
-      ]);
+      const resSales = await authFetch('/api/v1/admin/live/sales').then((r) => r.json());
       if (resSales.success && resSales.data) {
         setSales(resSales.data.sales || []);
         setActiveReservationsCount(resSales.data.activeReservationsCount || 0);
-      }
-      if (resManifest.success && resManifest.data) {
-        setAppManifest(resManifest.data);
       }
     } catch {
       // Silencioso
@@ -333,14 +340,47 @@ export const LiveDirectorPanel: React.FC<LiveDirectorPanelProps> = ({
     }
   }, [authFetch]);
 
+  const fetchManifest = useCallback(async () => {
+    try {
+      const resManifest = await authFetch('/api/v1/app/live/manifest').then((r) => r.json());
+      if (resManifest.success && resManifest.data) {
+        setAppManifest(resManifest.data);
+      }
+    } catch {
+      // Silencioso
+    }
+  }, [authFetch]);
+
+  const fetchAchadinhos = useCallback(async () => {
+    try {
+      const res = await authFetch('/api/v1/admin/achadinhos').then((r) => r.json());
+      if (res.success && Array.isArray(res.data)) {
+        setAchadinhos(res.data);
+      }
+    } catch {
+      // Silencioso
+    }
+  }, [authFetch]);
+
+  // Polling leve e econômico para VM de 1 GB (pausa quando aba não está visível; manifesto não entra no loop)
   useEffect(() => {
-    fetchSalesAndManifest();
+    fetchSales();
+    fetchAchadinhos();
     const poll = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
       onRefreshLive();
-      fetchSalesAndManifest();
-    }, 8000);
+      fetchSales();
+    }, 12000);
     return () => clearInterval(poll);
-  }, [fetchSalesAndManifest, onRefreshLive]);
+  }, [fetchSales, fetchAchadinhos, onRefreshLive]);
+
+  useEffect(() => {
+    return () => {
+      if (undoTimerRef.current !== null) {
+        window.clearTimeout(undoTimerRef.current);
+      }
+    };
+  }, []);
 
   const copyText = (key: string, text: string, label = 'Copiado!') => {
     navigator.clipboard.writeText(text).catch(() => {});
@@ -392,14 +432,15 @@ export const LiveDirectorPanel: React.FC<LiveDirectorPanelProps> = ({
       const data = await res.json();
       if (data.success) {
         setLiveSession(data.data);
+        setConfirmEndLive(false);
         const negCount = data.data?.preAudit?.summary?.negativeCount || 0;
         if (negCount > 0) {
           showNotification(
-            `Live salva, mas Pré-Auditoria alertou ${negCount} item(ns) NEGATIVO(S)! Confira em Gestão > Auditoria de Preços.`,
+            `Live salva, mas Pré-Auditoria alertou ${negCount} item(ns) NEGATIVO(S). Confira em Auditoria de Preços.`,
             'error'
           );
         } else {
-          showNotification('Sala da Live atualizada para todos os espectadores!');
+          showNotification('Sala da live atualizada para todos os espectadores.');
         }
       } else {
         showNotification(data.error?.message || 'Sem permissão.', 'error');
@@ -422,13 +463,15 @@ export const LiveDirectorPanel: React.FC<LiveDirectorPanelProps> = ({
       const json = await res.json();
       if (json.success) {
         setLiveSession(json.data);
-        showNotification(`Modo alterado para: ${
-          nextMode === 'LIVE_MANUAL'
-            ? 'Ao Vivo Manual (OBS)'
-            : nextMode === 'VIDEO_TIME_AUTO'
-            ? 'Sincronia pelo Tempo do Vídeo'
-            : 'Estreia Sincronizada (Relógio Central)'
-        }`);
+        showNotification(
+          `Modo alterado para: ${
+            nextMode === 'LIVE_MANUAL'
+              ? 'Ao Vivo Manual'
+              : nextMode === 'VIDEO_TIME_AUTO'
+                ? 'Sincronia pelo Tempo do Vídeo'
+                : 'Estreia Sincronizada'
+          }`
+        );
       } else {
         showNotification(json.error?.message || 'Erro ao alterar modo.', 'error');
       }
@@ -443,7 +486,7 @@ export const LiveDirectorPanel: React.FC<LiveDirectorPanelProps> = ({
       const json = await res.json();
       if (json.success) {
         setLiveSession(json.data);
-        showNotification('Estreia Sincronizada iniciada do 00:00 para toda a audiência!');
+        showNotification('Estreia sincronizada iniciada em 00:00 para toda a audiência.');
       } else {
         showNotification(json.error?.message || 'Erro ao iniciar estreia.', 'error');
       }
@@ -458,7 +501,7 @@ export const LiveDirectorPanel: React.FC<LiveDirectorPanelProps> = ({
       const json = await res.json();
       if (json.success) {
         setLiveSession(json.data);
-        showNotification('Avançou para a próxima cena do Storyboard!');
+        showNotification('Avançou para a próxima cena do storyboard.');
       } else {
         showNotification(json.error?.message || 'Erro ao avançar cena.', 'error');
       }
@@ -476,7 +519,7 @@ export const LiveDirectorPanel: React.FC<LiveDirectorPanelProps> = ({
       const json = await res.json();
       if (json.success) {
         setLiveSession(json.data);
-        showNotification('Cena colocada NO AR para todos os espectadores!');
+        showNotification('Cena colocada no ar para todos os espectadores.');
       } else {
         showNotification(json.error?.message || 'Erro ao disparar cena.', 'error');
       }
@@ -488,7 +531,7 @@ export const LiveDirectorPanel: React.FC<LiveDirectorPanelProps> = ({
   const handleSaveStoryboard = async (
     nextScenes = scenes,
     nextQuickReplies = quickReplies,
-    toastMsg = 'Storyboard e Respostas Rápidas salvos no servidor!',
+    toastMsg = 'Storyboard e respostas rápidas salvos.',
     overridePlaybackMode?: LivePlaybackMode
   ) => {
     setSavingStoryboard(true);
@@ -510,7 +553,7 @@ export const LiveDirectorPanel: React.FC<LiveDirectorPanelProps> = ({
         const negCount = json.data?.preAudit?.summary?.negativeCount || 0;
         if (negCount > 0) {
           showNotification(
-            `Storyboard salvo, mas Pré-Auditoria alertou ${negCount} cenário(s) NEGATIVO(S)! Confira em Gestão > Auditoria de Preços.`,
+            `Storyboard salvo, mas Pré-Auditoria alertou ${negCount} cenário(s) NEGATIVO(S).`,
             'error'
           );
         } else {
@@ -586,14 +629,14 @@ export const LiveDirectorPanel: React.FC<LiveDirectorPanelProps> = ({
     await handleSaveStoryboard(
       sorted,
       quickReplies,
-      editingSceneId ? 'Cena atualizada no Storyboard!' : 'Nova cena adicionada ao Storyboard!'
+      editingSceneId ? 'Cena atualizada no storyboard.' : 'Nova cena adicionada ao storyboard.'
     );
   };
 
   const handleDeleteScene = async (id: string) => {
     const next = scenes.filter((s) => s.id !== id);
     setScenes(next);
-    await handleSaveStoryboard(next, quickReplies, 'Cena removida do Storyboard.');
+    await handleSaveStoryboard(next, quickReplies, 'Cena removida do storyboard.');
   };
 
   const handleMoveScene = async (idx: number, dir: -1 | 1) => {
@@ -607,21 +650,66 @@ export const LiveDirectorPanel: React.FC<LiveDirectorPanelProps> = ({
     await handleSaveStoryboard(copy, quickReplies, 'Ordem do roteiro atualizada.');
   };
 
-  const handleHighlightOverride = async (productId: string) => {
+  const captureCurrentHighlightForUndo = (): HighlightUndoSnapshot => {
+    if (liveSession?.activeHighlight?.type === 'ACHADINHO') {
+      const ach = liveSession.activeHighlight.achadinho;
+      return {
+        type: 'ACHADINHO',
+        id: ach.id,
+        label: `Achadinho #${ach.code} · ${ach.title}`,
+      };
+    }
+    if (liveSession?.activeProduct) {
+      return {
+        type: 'PRODUCT',
+        id: liveSession.activeProduct.id,
+        label: liveSession.activeProduct.name,
+      };
+    }
+    return { type: 'NONE', id: null, label: 'Sem destaque' };
+  };
+
+  const armUndoSnapshot = (snapshot: HighlightUndoSnapshot) => {
+    if (undoTimerRef.current !== null) {
+      window.clearTimeout(undoTimerRef.current);
+    }
+    setUndoSnapshot(snapshot);
+    undoTimerRef.current = window.setTimeout(() => {
+      setUndoSnapshot(null);
+      undoTimerRef.current = null;
+    }, 8000);
+  };
+
+  const dismissUndoSnapshot = () => {
+    if (undoTimerRef.current !== null) {
+      window.clearTimeout(undoTimerRef.current);
+      undoTimerRef.current = null;
+    }
+    setUndoSnapshot(null);
+  };
+
+  const handleHighlightOverride = async (
+    productId: string,
+    opts?: { announceInChat?: boolean; skipUndo?: boolean }
+  ) => {
+    const prevSnapshot = captureCurrentHighlightForUndo();
     try {
       const res = await authFetch('/api/v1/admin/live/highlight', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          type: 'LOCAL_PRODUCT',
           productId,
           flashDiscountPercent: flashDiscount,
           pinnedMessage: `OFERTA NO AR: ${flashDiscount}% OFF exclusivo nesta live!`,
+          announceInChat: Boolean(opts?.announceInChat),
         }),
       });
       const json = await res.json();
       if (json.success) {
         setLiveSession(json.data);
-        showNotification('Oferta disparada imediatamente para todos os espectadores!');
+        if (!opts?.skipUndo) armUndoSnapshot(prevSnapshot);
+        showNotification('Oferta colocada no ar para todos os espectadores.');
       } else {
         showNotification(json.error?.message || 'Sem permissão.', 'error');
       }
@@ -630,16 +718,68 @@ export const LiveDirectorPanel: React.FC<LiveDirectorPanelProps> = ({
     }
   };
 
-  const handleClearHighlight = async () => {
+  const handleHighlightAchadinho = async (
+    achadinhoId: string,
+    opts?: { announceInChat?: boolean; skipUndo?: boolean }
+  ) => {
+    const prevSnapshot = captureCurrentHighlightForUndo();
+    try {
+      const res = await authFetch('/api/v1/admin/live/highlight', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'ACHADINHO',
+          achadinhoId,
+          announceInChat: Boolean(opts?.announceInChat),
+        }),
+      });
+      const json = await res.json();
+      if (json.success) {
+        setLiveSession(json.data);
+        setPlaybackMode('LIVE_MANUAL');
+        if (!opts?.skipUndo) armUndoSnapshot(prevSnapshot);
+        if (json.meta?.switchedToManual) {
+          showNotification(
+            'Achadinho colocado no ar! Modo ajustado para Ao Vivo Manual para proteger o destaque.'
+          );
+        } else {
+          showNotification('Achadinho colocado no ar para todos os espectadores.');
+        }
+      } else {
+        showNotification(json.error?.message || 'Sem permissão.', 'error');
+      }
+    } catch {
+      showNotification('Erro ao destacar achadinho.', 'error');
+    }
+  };
+
+  const handleClearHighlight = async (opts?: { skipUndo?: boolean }) => {
+    const prevSnapshot = captureCurrentHighlightForUndo();
     try {
       const res = await authFetch('/api/v1/admin/live/clear-highlight', { method: 'POST' });
       const json = await res.json();
       if (json.success) {
         setLiveSession(json.data);
-        showNotification('Destaque removido da tela da live.');
+        if (!opts?.skipUndo && prevSnapshot.type !== 'NONE') {
+          armUndoSnapshot(prevSnapshot);
+        }
+        showNotification('Destaque pausado na tela da live.');
       }
     } catch {
-      showNotification('Erro ao remover destaque.', 'error');
+      showNotification('Erro ao pausar destaque.', 'error');
+    }
+  };
+
+  const handleUndoHighlight = async () => {
+    if (!undoSnapshot) return;
+    const snap = undoSnapshot;
+    dismissUndoSnapshot();
+    if (snap.type === 'ACHADINHO' && snap.id) {
+      await handleHighlightAchadinho(snap.id, { skipUndo: true });
+    } else if (snap.type === 'PRODUCT' && snap.id) {
+      await handleHighlightOverride(snap.id, { skipUndo: true });
+    } else {
+      await handleClearHighlight({ skipUndo: true });
     }
   };
 
@@ -658,7 +798,7 @@ export const LiveDirectorPanel: React.FC<LiveDirectorPanelProps> = ({
       });
       setHostChatMessage('');
       await onRefreshLive();
-      showNotification('Mensagem enviada no chat da live!');
+      showNotification('Mensagem enviada no chat da live.');
     } catch {
       showNotification('Erro ao enviar mensagem no chat.', 'error');
     } finally {
@@ -687,7 +827,7 @@ export const LiveDirectorPanel: React.FC<LiveDirectorPanelProps> = ({
       }).then((r) => r.json());
       if (res.success) {
         setLiveSession(res.data);
-        showNotification('Chat limpo e contadores zerados para iniciar live real!');
+        showNotification('Chat limpo e contadores zerados.');
       }
     } catch {
       showNotification('Erro ao limpar dados de teste.', 'error');
@@ -704,7 +844,7 @@ export const LiveDirectorPanel: React.FC<LiveDirectorPanelProps> = ({
     setQuickReplies(next);
     setNewQrLabel('');
     setNewQrMessage('');
-    await handleSaveStoryboard(scenes, next, 'Resposta rápida salva!');
+    await handleSaveStoryboard(scenes, next, 'Resposta rápida salva.');
   };
 
   const handleDeleteQuickReply = async (id: string) => {
@@ -713,6 +853,13 @@ export const LiveDirectorPanel: React.FC<LiveDirectorPanelProps> = ({
     await handleSaveStoryboard(scenes, next, 'Resposta rápida removida.');
   };
 
+  const handleVoiceBroadcastChange = useCallback(
+    (state: { active: boolean; isMuted: boolean; connectedListeners: number }) => {
+      setVoiceBroadcastState(state);
+    },
+    []
+  );
+
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
   const storeWaDigits = sanitizeWhatsappDigits(storeSettings?.contact?.whatsapp);
 
@@ -720,1314 +867,652 @@ export const LiveDirectorPanel: React.FC<LiveDirectorPanelProps> = ({
     chatFilter === 'CUSTOMERS' ? !m.isHost : true
   );
 
-  const activeDirectLink = liveSession?.activeProduct
-    ? buildLiveDirectLink({
-        origin,
-        productSlug: liveSession.activeProduct.slug,
-        sceneId: liveSession.activeSceneId || undefined,
-      })
-    : buildLiveDirectLink({ origin });
+  const activeDirectLink =
+    liveSession?.activeHighlight?.type === 'ACHADINHO'
+      ? buildAchadinhoDirectLink(origin, liveSession.activeHighlight.achadinho.code)
+      : liveSession?.activeProduct
+        ? buildLiveDirectLink({
+            origin,
+            productSlug: liveSession.activeProduct.slug,
+            sceneId: liveSession.activeSceneId || undefined,
+          })
+        : buildLiveDirectLink({ origin });
+
+  const isLiveNow = liveSession?.status === 'LIVE';
+  const isVoiceActive =
+    voiceBroadcastState.active || Boolean(liveSession?.voiceNarration?.active);
+  const voiceListenersCount = voiceBroadcastState.active
+    ? voiceBroadcastState.connectedListeners
+    : liveSession?.voiceNarration?.connectedListeners || 0;
 
   return (
-    <div className="space-y-6 animate-in fade-in duration-150">
-      {/* Cabeçalho Cockpit Sala de Direção */}
-      <div className="bg-gradient-to-r from-zinc-950 via-rose-950 to-zinc-950 text-white p-5 rounded-xs shadow-md border border-rose-900/50 space-y-4">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <span
-                className={`w-2.5 h-2.5 rounded-full ${
-                  liveSession?.status === 'LIVE' ? 'bg-rose-500 animate-ping' : 'bg-zinc-400'
-                }`}
-              />
-              <span className="text-[11px] font-black uppercase tracking-widest text-rose-400">
-                Sala de Direção Searchy Live • R$ 0,00 Infraestrutura Própria
-              </span>
-              {playbackMode === 'SERVER_PREMIERE_AUTO' && (
-                <span className="px-2 py-0.5 bg-amber-500/20 border border-amber-400/50 text-amber-200 text-[10px] font-mono rounded-xs">
-                  Relógio da Estreia: {formatSecondsToMMSS(premiereClockSec)}
-                </span>
+    <div className="space-y-5">
+      {/* Cabeçalho Fixo e Enxuto da Sala de Direção */}
+      <div className="bg-zinc-950 text-white p-4 sm:p-5 rounded-xs border border-zinc-800 space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              {isLiveNow && (
+                <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping shrink-0" />
               )}
+              <span className="font-semibold text-zinc-300">
+                {isLiveNow
+                  ? 'Ao vivo agora'
+                  : liveSession?.status === 'UPCOMING'
+                    ? 'Transmissão agendada'
+                    : 'Transmissão encerrada'}
+              </span>
+              <span aria-hidden="true" className="text-zinc-600">·</span>
+              <span className="text-zinc-400">
+                {playbackMode === 'LIVE_MANUAL'
+                  ? 'Modo Manual'
+                  : playbackMode === 'VIDEO_TIME_AUTO'
+                    ? 'Automático pelo vídeo'
+                    : `Estreia ${formatSecondsToMMSS(premiereClockSec)}`}
+              </span>
             </div>
-            <h2 className="text-xl font-bold text-white mt-1">
-              Controle Total da Transmissão, Storyboard de Preços, Chat & Vendas Direct
+            <h2 className="text-lg font-semibold text-white mt-0.5 truncate">
+              {liveSession?.title || 'Sala de Direção Searchy Live'}
             </h2>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={handleNextScene}
-              className="px-3.5 py-2 bg-zinc-800 hover:bg-zinc-700 text-white border border-zinc-700 rounded-xs text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-              title="Pular para a próxima cena do storyboard agora"
-            >
-              <SkipForward className="w-3.5 h-3.5 text-amber-400" />
-              <span>Próxima Cena</span>
-            </button>
+            {scenes.length > 0 && (
+              <button
+                type="button"
+                onClick={handleNextScene}
+                className="px-3.5 py-2 bg-zinc-800 hover:bg-zinc-700 text-white border border-zinc-700 rounded-xs text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                title="Avançar para a próxima cena do storyboard"
+              >
+                <SkipForward className="w-3.5 h-3.5 text-amber-400" />
+                <span>Próxima cena</span>
+              </button>
+            )}
 
-            <button
-              type="button"
-              onClick={handleStartPremiere}
-              className="px-3.5 py-2 bg-amber-600 hover:bg-amber-500 text-white rounded-xs text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-              title="Inicia o vídeo gravado como Estreia Sincronizada do 00:00 para todos"
-            >
-              <Rocket className="w-3.5 h-3.5" />
-              <span>Iniciar Estreia 00:00</span>
-            </button>
+            {playbackMode === 'SERVER_PREMIERE_AUTO' && (
+              <button
+                type="button"
+                onClick={handleStartPremiere}
+                className="px-3.5 py-2 bg-amber-600 hover:bg-amber-500 text-white rounded-xs text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                title="Iniciar estreia sincronizada em 00:00"
+              >
+                <Rocket className="w-3.5 h-3.5" />
+                <span>Iniciar estreia 00:00</span>
+              </button>
+            )}
 
+            {isLiveNow ? (
+              confirmEndLive ? (
+                <div className="flex items-center gap-1.5 bg-zinc-900 border border-rose-500/60 p-1 rounded-xs">
+                  <button
+                    type="button"
+                    disabled={savingSettings}
+                    onClick={() => handleSaveSettings({ status: 'ENDED' })}
+                    className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold rounded-xs cursor-pointer whitespace-nowrap disabled:opacity-50"
+                  >
+                    Confirmar encerramento
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmEndLive(false)}
+                    className="px-2.5 py-1.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-medium rounded-xs cursor-pointer whitespace-nowrap"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmEndLive(true)}
+                  className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xs text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <Radio className="w-3.5 h-3.5" />
+                  <span>Encerrar live</span>
+                </button>
+              )
+            ) : (
+              <button
+                type="button"
+                disabled={savingSettings}
+                onClick={() => handleSaveSettings({ status: 'LIVE' })}
+                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xs text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-50"
+              >
+                <Radio className="w-3.5 h-3.5" />
+                <span>Colocar ao vivo</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Métricas essenciais em linha + Seletor dos 3 Modos */}
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pt-3 border-t border-zinc-800">
+          <div className="flex flex-wrap items-center gap-4 text-xs text-zinc-300 tabular-nums">
+            <span className="flex items-center gap-1.5">
+              <Users className="w-3.5 h-3.5 text-rose-400" />
+              <strong className="font-mono text-white">{liveSession?.viewerCount ?? 0}</strong>{' '}
+              <span className="text-zinc-400">espectadores</span>
+            </span>
+            <span className="flex items-center gap-1.5">
+              <Heart className="w-3.5 h-3.5 text-rose-400" />
+              <strong className="font-mono text-white">{liveSession?.likeCount ?? 0}</strong>{' '}
+              <span className="text-zinc-400">curtidas</span>
+            </span>
+            <span className="flex items-center gap-1.5">
+              <ShoppingBag className="w-3.5 h-3.5 text-emerald-400" />
+              <strong className="font-mono text-white">{activeReservationsCount}</strong>{' '}
+              <span className="text-zinc-400">reservas ativas</span>
+            </span>
+          </div>
+
+          {/* Navegação em 3 Modos */}
+          <div
+            role="tablist"
+            aria-label="Modos da Sala de Direção"
+            className="inline-flex items-center gap-1 p-1 bg-zinc-900 border border-zinc-800 rounded-xs self-start md:self-auto"
+          >
             <button
               type="button"
-              onClick={() =>
-                handleSaveSettings({
-                  status: liveSession?.status === 'LIVE' ? 'ENDED' : 'LIVE',
-                })
-              }
-              className={`px-4 py-2 rounded-xs text-xs font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer shadow-md ${
-                liveSession?.status === 'LIVE'
-                  ? 'bg-rose-600 hover:bg-rose-700 text-white'
-                  : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+              role="tab"
+              aria-selected={directorMode === 'OPERATE'}
+              onClick={() => setDirectorMode('OPERATE')}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-xs flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                directorMode === 'OPERATE'
+                  ? 'bg-white text-zinc-950'
+                  : 'text-zinc-300 hover:text-white'
               }`}
             >
               <Radio className="w-3.5 h-3.5" />
-              <span>{liveSession?.status === 'LIVE' ? 'Encerrar Live' : 'Colocar Ao Vivo'}</span>
+              <span>Operar agora</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={directorMode === 'PREPARE'}
+              onClick={() => setDirectorMode('PREPARE')}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-xs flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                directorMode === 'PREPARE'
+                  ? 'bg-white text-zinc-950'
+                  : 'text-zinc-300 hover:text-white'
+              }`}
+            >
+              <Sliders className="w-3.5 h-3.5" />
+              <span>Preparar live</span>
+              {scenes.length > 0 && (
+                <span className="font-mono text-[11px] opacity-75 tabular-nums">
+                  ({scenes.length})
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={directorMode === 'RESULTS'}
+              onClick={() => setDirectorMode('RESULTS')}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-xs flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                directorMode === 'RESULTS'
+                  ? 'bg-white text-zinc-950'
+                  : 'text-zinc-300 hover:text-white'
+              }`}
+            >
+              <BarChart3 className="w-3.5 h-3.5" />
+              <span>Resultados</span>
+              {sales.length > 0 && (
+                <span className="font-mono text-[11px] opacity-75 tabular-nums">
+                  ({sales.length})
+                </span>
+              )}
             </button>
           </div>
         </div>
-
-        {/* Telemetria em Tempo Real */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t border-white/10 text-xs">
-          <div className="bg-black/30 px-3 py-2 rounded-xs flex items-center justify-between">
-            <span className="text-zinc-400 flex items-center gap-1.5">
-              <Users className="w-3.5 h-3.5 text-rose-400" /> Espectadores
-            </span>
-            <strong className="font-mono text-sm">{liveSession?.viewerCount ?? 0}</strong>
-          </div>
-          <div className="bg-black/30 px-3 py-2 rounded-xs flex items-center justify-between">
-            <span className="text-zinc-400 flex items-center gap-1.5">
-              <Heart className="w-3.5 h-3.5 text-rose-400" /> Curtidas
-            </span>
-            <strong className="font-mono text-sm">{liveSession?.likeCount ?? 0}</strong>
-          </div>
-          <div className="bg-black/30 px-3 py-2 rounded-xs flex items-center justify-between">
-            <span className="text-zinc-400 flex items-center gap-1.5">
-              <ShoppingBag className="w-3.5 h-3.5 text-emerald-400" /> Reservas Ativas
-            </span>
-            <strong className="font-mono text-sm">{activeReservationsCount}</strong>
-          </div>
-          <div className="bg-black/30 px-3 py-2 rounded-xs flex items-center justify-between">
-            <span className="text-zinc-400 flex items-center gap-1.5">
-              <Clock className="w-3.5 h-3.5 text-amber-400" /> Cenas no Roteiro
-            </span>
-            <strong className="font-mono text-sm">{scenes.length}</strong>
-          </div>
-        </div>
       </div>
 
-      {/* Seletor de Modo de Operação */}
-      <div className="bg-white border border-zinc-200 p-4 rounded-xs shadow-xs space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div>
-            <h3 className="text-xs uppercase tracking-wider font-black text-zinc-900 flex items-center gap-2">
-              <Sliders className="w-4 h-4 text-rose-600" />
-              Modo de Operação da Live (Escolha conforme sua estratégia)
-            </h3>
-            <p className="text-[11px] text-zinc-500">
-              Você pode alternar entre Ao Vivo Manual, Automático pelo Tempo do Vídeo ou Estreia Sincronizada sem alterar código.
-            </p>
+      {/* Faixa compacta de aviso caso o microfone WebRTC esteja ativo fora de "Operar agora" */}
+      {isVoiceActive && directorMode !== 'OPERATE' && (
+        <div className="bg-emerald-950 text-emerald-50 border border-emerald-700 px-4 py-2.5 rounded-xs flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 min-w-0">
+            {voiceBroadcastState.isMuted ? (
+              <MicOff className="w-4 h-4 text-amber-300 shrink-0" />
+            ) : (
+              <Mic className="w-4 h-4 text-emerald-300 shrink-0" />
+            )}
+            <span className="font-medium truncate">
+              {voiceBroadcastState.isMuted
+                ? 'Narração WebRTC ativa (microfone silenciado)'
+                : 'Microfone ao vivo ativo'}
+              {' · '}
+              <strong className="font-mono tabular-nums">{voiceListenersCount}</strong> ouvinte(s)
+              conectado(s) — o áudio continua normal enquanto você navega.
+            </span>
           </div>
           <button
             type="button"
-            onClick={() => copyText('live-link', activeDirectLink, 'Link direto da Live copiado!')}
-            className="px-3 py-1.5 bg-zinc-900 hover:bg-zinc-800 text-white text-[11px] font-bold rounded-xs flex items-center gap-1.5 cursor-pointer shrink-0"
+            onClick={() => setDirectorMode('OPERATE')}
+            className="px-3 py-1 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold rounded-xs cursor-pointer whitespace-nowrap shrink-0"
           >
-            {copiedKey === 'live-link' ? (
-              <Check className="w-3.5 h-3.5 text-emerald-400" />
-            ) : (
-              <Copy className="w-3.5 h-3.5" />
-            )}
-            <span>Copiar Link Direct da Live</span>
+            Voltar para Operar agora
           </button>
         </div>
+      )}
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          {(
-            [
-              {
-                mode: 'LIVE_MANUAL' as LivePlaybackMode,
-                title: 'Ao Vivo Manual (OBS / Câmera)',
-                badge: 'Apresentação Real',
-                desc: 'Você controla quando trocar cada peça e preço durante a live ou clica nas cenas do Storyboard.',
-              },
-              {
-                mode: 'VIDEO_TIME_AUTO' as LivePlaybackMode,
-                title: 'Automático por Tempo do Vídeo',
-                badge: 'Vídeo Gravado 24h',
-                desc: 'Cada cliente vê o preço e produto trocarem automaticamente no segundo exato (MM:SS) que assiste no YouTube.',
-              },
-              {
-                mode: 'SERVER_PREMIERE_AUTO' as LivePlaybackMode,
-                title: 'Estreia Sincronizada (Relógio)',
-                badge: 'Evento Programado',
-                desc: 'O servidor dispara as trocas do Storyboard no mesmo instante para todos os celulares e PCs conectados.',
-              },
-            ] as const
-          ).map((item) => {
-            const active = playbackMode === item.mode;
-            return (
-              <button
-                key={item.mode}
-                type="button"
-                onClick={() => handleChangePlaybackMode(item.mode)}
-                className={`text-left p-3.5 rounded-xs border-2 transition-all cursor-pointer ${
-                  active
-                    ? 'border-rose-600 bg-rose-50/60 shadow-xs'
-                    : 'border-zinc-200 bg-zinc-50/50 hover:border-zinc-300'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2 mb-1">
-                  <span className="text-xs font-black text-zinc-900">{item.title}</span>
-                  <span
-                    className={`px-1.5 py-0.5 text-[9px] font-bold uppercase rounded-xs ${
-                      active ? 'bg-rose-600 text-white' : 'bg-zinc-200 text-zinc-700'
-                    }`}
-                  >
-                    {item.badge}
+      {/* MODO 1: OPERAR AGORA — Monitor e WebRTC permanecem sempre montados via CSS (hidden quando fora da aba) */}
+      <div className={directorMode === 'OPERATE' ? 'block' : 'hidden'}>
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          {/* Coluna Esquerda: Monitor do Diretor + Narração por Voz WebRTC */}
+          <div className="lg:col-span-6 space-y-4">
+            <div className="bg-zinc-950 border border-zinc-800 rounded-xs overflow-hidden text-white">
+              <div className="px-4 py-2.5 bg-zinc-900 border-b border-zinc-800 flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold flex items-center gap-2 truncate">
+                  <Tv className="w-4 h-4 text-rose-500 shrink-0" />
+                  Monitor do diretor
+                </span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-xs font-mono text-amber-300 tabular-nums">
+                    {formatSecondsToMMSS(monitorSeconds)}
+                    {monitorDurationSeconds > 0
+                      ? ` / ${formatSecondsToMMSS(monitorDurationSeconds)}`
+                      : ''}
                   </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (monitorPlaying) {
+                        sendMonitorCommand('pauseVideo');
+                        setMonitorPlaying(false);
+                      } else {
+                        sendMonitorCommand('playVideo');
+                        setMonitorPlaying(true);
+                      }
+                    }}
+                    className="p-1.5 bg-rose-600 hover:bg-rose-500 rounded-xs cursor-pointer"
+                    title={monitorPlaying ? 'Pausar monitor' : 'Reproduzir monitor'}
+                  >
+                    {monitorPlaying ? (
+                      <Pause className="w-3.5 h-3.5" />
+                    ) : (
+                      <Play className="w-3.5 h-3.5" />
+                    )}
+                  </button>
                 </div>
-                <p className="text-[11px] text-zinc-600 leading-snug">{item.desc}</p>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Grid Principal: Monitor + Config YouTube | Produto No Ar + Chat/Moderação */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Coluna Esquerda: Mini-Monitor do Diretor + Config Link OBS/YouTube */}
-        <div className="lg:col-span-6 space-y-4">
-          <div className="bg-zinc-950 border border-zinc-800 rounded-xs overflow-hidden shadow-md text-white">
-            <div className="px-4 py-2.5 bg-zinc-900 border-b border-zinc-800 flex items-center justify-between">
-              <span className="text-xs font-bold flex items-center gap-2">
-                <Tv className="w-4 h-4 text-rose-500" />
-                Monitor do Diretor (Prévia & Marcação de Tempo)
-              </span>
-              <div className="flex items-center gap-2">
-                <span className="text-[11px] font-mono bg-zinc-800 px-2 py-0.5 rounded-xs text-amber-300">
-                  Tempo: {formatSecondsToMMSS(monitorSeconds)}
-                  {monitorDurationSeconds > 0
-                    ? ` / ${formatSecondsToMMSS(monitorDurationSeconds)}`
-                    : ''}
+              </div>
+              <div className="aspect-video w-full bg-black">
+                <iframe
+                  key={detectedYoutubeId}
+                  ref={monitorIframeRef}
+                  onLoad={handleMonitorLoad}
+                  src={`https://www.youtube.com/embed/${detectedYoutubeId}?autoplay=0&mute=1&playsinline=1&controls=1&rel=0&enablejsapi=1${origin ? `&origin=${encodeURIComponent(origin)}` : ''}`}
+                  title="Monitor do Diretor Searchy"
+                  className="w-full h-full border-0"
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                  referrerPolicy="strict-origin-when-cross-origin"
+                />
+              </div>
+              <div className="px-3 py-2 bg-zinc-900 border-t border-zinc-800 flex items-center justify-between gap-2 text-xs text-zinc-300">
+                <span className="truncate">
+                  Capture o tempo atual do vídeo para usar no roteiro.
                 </span>
                 <button
                   type="button"
                   onClick={() => {
-                    if (monitorPlaying) {
-                      sendMonitorCommand('pauseVideo');
-                      setMonitorPlaying(false);
-                    } else {
-                      sendMonitorCommand('playVideo');
-                      setMonitorPlaying(true);
-                    }
+                    setSceneTimeMMSS(formatSecondsToMMSS(monitorSeconds));
+                    showNotification(
+                      `Tempo ${formatSecondsToMMSS(monitorSeconds)} capturado para o Storyboard.`
+                    );
                   }}
-                  className="p-1 bg-rose-600 hover:bg-rose-500 rounded-xs cursor-pointer"
-                  title={monitorPlaying ? 'Pausar monitor' : 'Reproduzir monitor'}
+                  className="px-2.5 py-1 bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold rounded-xs cursor-pointer shrink-0 whitespace-nowrap tabular-nums"
                 >
-                  {monitorPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                  Usar {formatSecondsToMMSS(monitorSeconds)} na cena
                 </button>
               </div>
             </div>
-            <div className="aspect-video w-full bg-black">
-              <iframe
-                key={detectedYoutubeId}
-                ref={monitorIframeRef}
-                onLoad={handleMonitorLoad}
-                src={`https://www.youtube.com/embed/${detectedYoutubeId}?autoplay=0&mute=1&playsinline=1&controls=1&rel=0&enablejsapi=1${origin ? `&origin=${encodeURIComponent(origin)}` : ''}`}
-                title="Monitor do Diretor Searchy"
-                className="w-full h-full border-0"
-                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                referrerPolicy="strict-origin-when-cross-origin"
-              />
-            </div>
-            <div className="px-3 py-2 bg-zinc-900/90 border-t border-zinc-800 flex items-center justify-between text-[11px] text-zinc-300">
-              <span>Use o vídeo para marcar o segundo exato de cada peça no roteiro.</span>
-              <button
-                type="button"
-                onClick={() => {
-                  setSceneTimeMMSS(formatSecondsToMMSS(monitorSeconds));
-                  showNotification(`Tempo ${formatSecondsToMMSS(monitorSeconds)} capturado para a cena!`);
-                }}
-                className="px-2.5 py-1 bg-amber-500 hover:bg-amber-400 text-zinc-950 font-black rounded-xs cursor-pointer shrink-0"
-              >
-                ⏱️ Usar {formatSecondsToMMSS(monitorSeconds)} na Cena
-              </button>
-            </div>
+
+            <LiveVoiceHostControl
+              authFetch={authFetch}
+              hostDisplayName={user?.name || 'Apresentador Searchy'}
+              monitorSeconds={monitorSeconds}
+              monitorPlaying={monitorPlaying}
+              serverVoiceState={liveSession?.voiceNarration}
+              showNotification={showNotification}
+              onBroadcastStateChange={handleVoiceBroadcastChange}
+            />
           </div>
 
-          <LiveVoiceHostControl
-            authFetch={authFetch}
-            hostDisplayName={user?.name || 'Apresentador Searchy'}
-            monitorSeconds={monitorSeconds}
-            monitorPlaying={monitorPlaying}
-            serverVoiceState={liveSession?.voiceNarration}
-            showNotification={showNotification}
-          />
+          {/* Coluna Direita: Destaque Atual + Chat/Moderação & Respostas Rápidas */}
+          <div className="lg:col-span-6 space-y-4">
+            <LiveOperateHighlightCard
+              liveSession={liveSession}
+              products={products}
+              achadinhos={achadinhos}
+              scenes={scenes}
+              flashDiscount={flashDiscount}
+              playbackMode={playbackMode}
+              activeDirectLink={activeDirectLink}
+              canEditAchadinhos={user?.role === 'OWNER' || user?.role === 'EDITOR'}
+              authFetch={authFetch}
+              undoSnapshot={undoSnapshot}
+              onUndoHighlight={handleUndoHighlight}
+              onDismissUndo={dismissUndoSnapshot}
+              onHighlightProduct={handleHighlightOverride}
+              onHighlightAchadinho={handleHighlightAchadinho}
+              onClearHighlight={() => handleClearHighlight()}
+              onNextScene={handleNextScene}
+              onCopyDirectLink={() =>
+                copyText(
+                  'active-direct',
+                  activeDirectLink,
+                  liveSession?.activeHighlight?.type === 'ACHADINHO'
+                    ? 'Link do achadinho copiado!'
+                    : 'Link direto da peça copiado!'
+                )
+              }
+              onAnnounceInChat={sendHostMessage}
+              onAchadinhoCreated={fetchAchadinhos}
+              onNotify={showNotification}
+            />
 
-          <div className="bg-white border border-zinc-200 p-5 rounded-xs shadow-xs space-y-3">
-            <h3 className="text-xs uppercase tracking-wider font-bold text-zinc-900 pb-2 border-b border-zinc-100">
-              Link do YouTube / OBS & Configurações da Sala
-            </h3>
-
-            <div>
-              <label className="block text-xs font-bold text-zinc-700 mb-1">
-                Link ou ID do YouTube (OBS Ao Vivo ou Vídeo Gravado):
-              </label>
-              <input
-                type="text"
-                value={youtubeUrlInput}
-                onChange={(e) => setYoutubeUrlInput(e.target.value)}
-                className="w-full px-3 py-2 text-xs border border-zinc-300 rounded-xs font-mono focus:outline-none focus:border-zinc-900"
-                placeholder="https://www.youtube.com/watch?v=... ou https://youtube.com/live/..."
-              />
-              <span className="text-[11px] text-zinc-500 mt-1 block">
-                ID detectado:{' '}
-                <strong className="font-mono text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded-xs border border-emerald-200">
-                  {detectedYoutubeId}
-                </strong>
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div className="sm:col-span-2">
-                <label className="block text-xs font-bold text-zinc-700 mb-1">Título da Live:</label>
-                <input
-                  type="text"
-                  value={titleInput}
-                  onChange={(e) => setTitleInput(e.target.value)}
-                  className="w-full px-3 py-2 text-xs border border-zinc-300 rounded-xs"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-bold text-zinc-700 mb-1">Desconto Padrão (%):</label>
-                <input
-                  type="number"
-                  min={0}
-                  max={90}
-                  value={flashDiscount}
-                  onChange={(e) => setFlashDiscount(Number(e.target.value))}
-                  className="w-full px-3 py-2 text-xs border border-zinc-300 rounded-xs font-mono font-bold"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div>
-                <label className="block text-xs font-bold text-zinc-700 mb-1">Status:</label>
-                <select
-                  value={statusInput}
-                  onChange={(e) => setStatusInput(e.target.value as 'LIVE' | 'UPCOMING' | 'ENDED')}
-                  className="w-full px-3 py-2 text-xs border border-zinc-300 rounded-xs font-bold"
-                >
-                  <option value="LIVE">🔴 AO VIVO</option>
-                  <option value="UPCOMING">🕒 AGENDADA</option>
-                  <option value="ENDED">⏹️ REPLAY / ENCERRADA</option>
-                </select>
-              </div>
-              <div className="sm:col-span-2">
-                <label className="block text-xs font-bold text-zinc-700 mb-1">
-                  Faixa Fixada no Topo da Tela do Cliente:
-                </label>
-                <input
-                  type="text"
-                  value={pinnedInput}
-                  onChange={(e) => setPinnedInput(e.target.value)}
-                  className="w-full px-3 py-2 text-xs border border-zinc-300 rounded-xs"
-                  placeholder="Ex: Use o cupom LIVE20 para 20% OFF + Frete Grátis!"
-                />
-              </div>
-            </div>
-
-            <button
-              type="button"
-              disabled={savingSettings}
-              onClick={() => handleSaveSettings()}
-              className="w-full py-2.5 bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-bold uppercase tracking-wider rounded-xs transition-colors cursor-pointer"
-            >
-              {savingSettings ? 'Aplicando em tempo real...' : 'Salvar e Aplicar Link / Configurações'}
-            </button>
-          </div>
-        </div>
-
-        {/* Coluna Direita: Produto No Ar + Chat, Moderação e Respostas Rápidas Direct */}
-        <div className="lg:col-span-6 space-y-4">
-          {/* Produto No Ar Agora */}
-          <div className="bg-white border-2 border-rose-500 p-4 rounded-xs shadow-xs space-y-3">
-            <div className="flex items-center justify-between pb-2 border-b border-zinc-100">
-              <div className="flex items-center gap-2">
-                <span className="w-2.5 h-2.5 rounded-full bg-rose-600 animate-ping" />
-                <h3 className="text-xs uppercase tracking-wider font-black text-rose-700">
-                  Produto em Destaque na Tela do Cliente
+            {/* Central de Chat, Moderação & Respostas Rápidas */}
+            <div className="bg-white border border-zinc-200 p-4 rounded-xs space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-xs font-bold text-zinc-950 flex items-center gap-2">
+                  <Send className="w-4 h-4 text-rose-600" />
+                  Chat, moderação e respostas rápidas
                 </h3>
-              </div>
-              {liveSession?.activeProduct && (
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() =>
-                      copyText('active-direct', activeDirectLink, 'Link direto da peça copiado!')
-                    }
-                    className="px-2 py-1 bg-zinc-900 hover:bg-zinc-700 text-white text-[10px] font-bold rounded-xs flex items-center gap-1 cursor-pointer"
-                  >
-                    <Copy className="w-3 h-3" />
-                    <span>Link Direct</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleClearHighlight}
-                    className="px-2 py-1 bg-zinc-100 hover:bg-red-50 text-zinc-600 hover:text-red-700 border border-zinc-200 text-[10px] font-bold rounded-xs flex items-center gap-1 cursor-pointer"
-                  >
-                    <X className="w-3 h-3" />
-                    <span>Pausar</span>
-                  </button>
-                </div>
-              )}
-            </div>
-
-            {liveSession?.activeProduct ? (
-              <div className="flex gap-3 items-center bg-rose-50/50 p-3 rounded-xs border border-rose-100">
-                <img
-                  src={liveSession.activeProduct.primaryImage}
-                  alt={liveSession.activeProduct.name}
-                  className="w-16 h-20 object-cover rounded-xs border border-zinc-200 bg-white shrink-0"
-                />
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="text-[10px] text-zinc-500 uppercase tracking-widest font-mono">
-                      {liveSession.activeProduct.categoryName}
-                    </span>
-                    {liveSession.activeSceneId && (
-                      <span className="text-[9px] font-bold bg-zinc-900 text-white px-1.5 py-0.5 rounded-xs">
-                        Cena: {liveSession.activeSceneId}
-                      </span>
-                    )}
-                  </div>
-                  <h4 className="font-bold text-sm text-zinc-950 truncate">
-                    {liveSession.activeProduct.name}
-                  </h4>
-                  <div className="flex items-baseline gap-2 mt-1">
-                    <span className="text-base font-black text-rose-600 font-mono">
-                      {liveSession.activeProduct.livePriceFormatted}
-                    </span>
-                    <span className="text-xs text-zinc-400 line-through font-mono">
-                      {liveSession.activeProduct.originalPriceFormatted}
-                    </span>
-                    <span className="text-[10px] font-bold bg-rose-600 text-white px-1.5 py-0.2 rounded-xs">
-                      {liveSession.activeProduct.discountPercent}% OFF
-                    </span>
-                  </div>
-                  <div className="mt-1.5 flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        sendHostMessage(
-                          `🔥 Link direto da peça "${liveSession.activeProduct?.name}" (${liveSession.activeProduct?.livePriceFormatted}): toque em "Comprar Agora" ao lado ou acesse ${activeDirectLink}`
-                        )
-                      }
-                      className="text-[10px] font-bold text-rose-700 hover:text-rose-900 underline cursor-pointer"
-                    >
-                      Enviar anúncio desta peça no chat
-                    </button>
-                  </div>
-                </div>
-              </div>
-            ) : (
-              <div className="py-5 text-center text-zinc-400 text-xs">
-                <p className="font-bold text-zinc-600">Nenhum produto em destaque no momento.</p>
-                <p className="text-[11px] text-zinc-500">
-                  Dispare uma cena do Storyboard ou qualquer peça do catálogo abaixo.
-                </p>
-              </div>
-            )}
-          </div>
-
-          {/* Central de Chat, Moderação & Respostas Rápidas */}
-          <div className="bg-white border border-zinc-200 p-4 rounded-xs shadow-xs space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-xs uppercase tracking-wider font-bold text-zinc-900 flex items-center gap-2">
-                <Send className="w-4 h-4 text-rose-600" />
-                Central de Chat, Moderação & Respostas Rápidas
-              </h3>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setChatFilter((f) => (f === 'ALL' ? 'CUSTOMERS' : 'ALL'))}
-                  className={`px-2 py-1 text-[10px] font-bold rounded-xs border cursor-pointer ${
-                    chatFilter === 'CUSTOMERS'
-                      ? 'bg-zinc-900 text-white border-zinc-900'
-                      : 'bg-zinc-100 text-zinc-700 border-zinc-200'
-                  }`}
-                >
-                  {chatFilter === 'CUSTOMERS' ? 'Só Clientes' : 'Todas Mensagens'}
-                </button>
-                <button
-                  type="button"
-                  onClick={onRefreshLive}
-                  className="p-1 bg-zinc-100 hover:bg-zinc-200 border border-zinc-200 rounded-xs cursor-pointer"
-                  title="Atualizar chat agora"
-                >
-                  <RefreshCw className="w-3.5 h-3.5 text-zinc-700" />
-                </button>
-                <button
-                  type="button"
-                  onClick={handleResetDemo}
-                  className="px-2 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-bold rounded-xs cursor-pointer"
-                >
-                  Limpar Chat Demo
-                </button>
-              </div>
-            </div>
-
-            {/* Chips de Resposta Rápida (1 Clique) */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-500 flex items-center gap-1">
-                  <Sparkles className="w-3 h-3 text-amber-500" />
-                  Respostas Rápidas (1 clique envia no chat):
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setShowQuickReplyEditor((v) => !v)}
-                  className="text-[10px] font-bold text-zinc-600 hover:text-zinc-900 underline cursor-pointer"
-                >
-                  {showQuickReplyEditor ? 'Fechar edição' : 'Editar respostas'}
-                </button>
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {quickReplies.map((qr) => (
-                  <div key={qr.id} className="inline-flex items-center">
-                    <button
-                      type="button"
-                      onClick={() => sendHostMessage(qr.message)}
-                      title={qr.message}
-                      className="px-2.5 py-1 bg-zinc-100 hover:bg-rose-600 hover:text-white text-zinc-800 border border-zinc-200 rounded-xs text-[11px] font-semibold transition-colors cursor-pointer"
-                    >
-                      {qr.label}
-                    </button>
-                    {showQuickReplyEditor && (
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteQuickReply(qr.id)}
-                        className="ml-0.5 p-1 text-red-500 hover:text-red-700 cursor-pointer"
-                        title="Remover resposta rápida"
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    )}
-                  </div>
-                ))}
-              </div>
-
-              {showQuickReplyEditor && (
-                <form
-                  onSubmit={handleAddQuickReply}
-                  className="p-2.5 bg-zinc-50 border border-zinc-200 rounded-xs grid grid-cols-1 sm:grid-cols-12 gap-2"
-                >
-                  <input
-                    type="text"
-                    value={newQrLabel}
-                    onChange={(e) => setNewQrLabel(e.target.value)}
-                    placeholder="Nome do botão (ex: Troca Fácil)"
-                    className="sm:col-span-4 px-2.5 py-1.5 text-xs border border-zinc-300 rounded-xs bg-white"
-                  />
-                  <input
-                    type="text"
-                    value={newQrMessage}
-                    onChange={(e) => setNewQrMessage(e.target.value)}
-                    placeholder="Texto da resposta que irá para o chat"
-                    className="sm:col-span-6 px-2.5 py-1.5 text-xs border border-zinc-300 rounded-xs bg-white"
-                  />
-                  <button
-                    type="submit"
-                    className="sm:col-span-2 px-2 py-1.5 bg-zinc-900 text-white text-xs font-bold rounded-xs cursor-pointer"
-                  >
-                    + Salvar
-                  </button>
-                </form>
-              )}
-            </div>
-
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                sendHostMessage(hostChatMessage);
-              }}
-              className="flex gap-2"
-            >
-              <input
-                type="text"
-                value={hostChatMessage}
-                onChange={(e) => setHostChatMessage(e.target.value)}
-                placeholder="Responder como apresentadora / equipe (ou clique em @Responder abaixo)..."
-                className="flex-1 px-3 py-2 text-xs border border-zinc-300 rounded-xs focus:outline-none focus:border-zinc-900"
-              />
-              <button
-                type="submit"
-                disabled={sendingChat}
-                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold uppercase rounded-xs flex items-center gap-1.5 cursor-pointer"
-              >
-                <Send className="w-3.5 h-3.5" />
-                <span>Enviar</span>
-              </button>
-            </form>
-
-            <div className="border border-zinc-200 rounded-xs bg-zinc-50 max-h-52 overflow-y-auto divide-y divide-zinc-200/70">
-              {visibleChatMessages.length > 0 ? (
-                visibleChatMessages.map((msg) => (
-                  <div
-                    key={msg.id}
-                    className="px-3 py-2 flex items-center justify-between gap-2 text-xs hover:bg-white transition-colors"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
-                        {msg.isHost && (
-                          <span className="px-1.5 py-0.2 bg-rose-600 text-white text-[9px] font-black uppercase rounded-xs">
-                            HOST
-                          </span>
-                        )}
-                        <span className="font-bold text-zinc-900 truncate">{msg.userName}</span>
-                        <span className="text-[10px] font-mono text-zinc-400">
-                          {new Date(msg.createdAt).toLocaleTimeString([], {
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })}
-                        </span>
-                      </div>
-                      <p className="text-zinc-600 break-words">{msg.message}</p>
-                    </div>
-                    <div className="flex items-center gap-1 shrink-0">
-                      {!msg.isHost && (
-                        <button
-                          type="button"
-                          onClick={() => setHostChatMessage(`@${msg.userName} `)}
-                          className="px-2 py-1 bg-zinc-100 hover:bg-zinc-900 hover:text-white text-zinc-700 text-[10px] font-bold rounded-xs cursor-pointer"
-                          title="Responder mencionando cliente"
-                        >
-                          @Responder
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteChat(msg.id)}
-                        className="p-1 text-zinc-400 hover:text-red-600 hover:bg-red-50 rounded-xs cursor-pointer"
-                        title="Excluir mensagem"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                ))
-              ) : (
-                <div className="py-5 text-center text-[11px] text-zinc-400">
-                  Nenhuma mensagem no chat neste filtro.
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Editor e Controle do Storyboard (Roteiro de Cenas & Preços) */}
-      <div
-        ref={storyboardSectionRef}
-        className="bg-white border border-zinc-200 rounded-xs shadow-xs p-5 space-y-4"
-      >
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-zinc-100">
-          <div>
-            <h3 className="text-sm font-black text-zinc-950 flex items-center gap-2">
-              <Clock className="w-4 h-4 text-rose-600" />
-              Storyboard da Live: Roteiro de Peças, Horários (MM:SS) e Preços Dinâmicos
-            </h3>
-            <p className="text-xs text-zinc-500">
-              Planeje cada troca antes da live. Você pode disparar qualquer cena manualmente durante o ao vivo ou deixar no automático pelo tempo do vídeo/estreia.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => setShowSmartBuilder((v) => !v)}
-              className={`px-3 py-2 text-xs font-bold uppercase rounded-xs border flex items-center gap-1.5 cursor-pointer transition-colors ${
-                showSmartBuilder
-                  ? 'bg-rose-50 text-rose-700 border-rose-300 hover:bg-rose-100'
-                  : 'bg-white text-zinc-800 border-zinc-300 hover:bg-zinc-50'
-              }`}
-            >
-              <Wand2 className="w-3.5 h-3.5" />
-              <span>{showSmartBuilder ? 'Ocultar Distribuidor' : 'Distribuidor Inteligente'}</span>
-            </button>
-            <button
-              type="button"
-              disabled={savingStoryboard}
-              onClick={() => handleSaveStoryboard(scenes, quickReplies)}
-              className="px-4 py-2 bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-bold uppercase rounded-xs cursor-pointer"
-            >
-              {savingStoryboard ? 'Salvando...' : 'Salvar Storyboard'}
-            </button>
-          </div>
-        </div>
-
-        {/* Distribuidor Inteligente por Duração do Vídeo (Números Redondos) */}
-        {showSmartBuilder && (
-          <SmartStoryboardBuilder
-            products={products}
-            baseItems={smartBaseItems}
-            setBaseItems={setSmartBaseItems}
-            detectedDurationSeconds={monitorDurationSeconds}
-            defaultDiscount={flashDiscount}
-            currentPlaybackMode={playbackMode}
-            saving={savingStoryboard}
-            onApplyPlan={async (generatedScenes, switchToVideoAuto, summaryText) => {
-              setScenes(generatedScenes);
-              const nextMode: LivePlaybackMode = switchToVideoAuto
-                ? 'VIDEO_TIME_AUTO'
-                : playbackMode;
-              if (switchToVideoAuto) {
-                setPlaybackMode('VIDEO_TIME_AUTO');
-              }
-              await handleSaveStoryboard(
-                generatedScenes,
-                quickReplies,
-                `Storyboard inteligente aplicado: ${summaryText}`,
-                nextMode
-              );
-            }}
-          />
-        )}
-
-        {/* Lista de Cenas Cadastradas */}
-        <div className="space-y-2">
-          {scenes.length === 0 ? (
-            <div className="p-6 text-center text-xs text-zinc-500 border border-dashed border-zinc-300 rounded-xs">
-              Nenhuma cena no roteiro ainda. Use o Distribuidor Inteligente acima ou adicione a primeira peça abaixo.
-            </div>
-          ) : (
-            scenes.map((scene, index) => {
-              const prod = products.find((p) => p.id === scene.productId);
-              const basePrice = prod?.variants?.[0]?.priceCents || 29900;
-              const effectivePrice = scene.customLivePriceCents
-                ? scene.customLivePriceCents
-                : Math.round(basePrice * (1 - (scene.discountPercent ?? 20) / 100));
-              const isCurrentScene = liveSession?.activeSceneId === scene.id;
-              const sceneLink = prod
-                ? buildLiveDirectLink({ origin, productSlug: prod.slug, sceneId: scene.id })
-                : buildLiveDirectLink({ origin, sceneId: scene.id });
-
-              return (
-                <div
-                  key={scene.id}
-                  className={`p-3 rounded-xs border flex flex-col lg:flex-row lg:items-center justify-between gap-3 transition-all ${
-                    isCurrentScene
-                      ? 'border-rose-500 bg-rose-50/70 ring-1 ring-rose-500/30'
-                      : 'border-zinc-200 bg-zinc-50/40 hover:bg-white'
-                  }`}
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="px-2.5 py-1.5 bg-zinc-950 text-white font-mono text-xs font-bold rounded-xs shrink-0">
-                      {formatSecondsToMMSS(scene.startSeconds)}
-                      {scene.endSeconds ? ` → ${formatSecondsToMMSS(scene.endSeconds)}` : ''}
-                    </div>
-                    <img
-                      src={
-                        prod?.coverImage ||
-                        prod?.primaryImage ||
-                        prod?.images?.[0]?.url ||
-                        '/assets/aistudio/image_e205ea13.png'
-                      }
-                      alt={prod?.name || scene.title}
-                      className="w-11 h-14 object-cover rounded-xs border border-zinc-200 shrink-0 bg-white"
-                    />
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-bold text-xs text-zinc-950 truncate">
-                          {index + 1}. {scene.title}
-                        </span>
-                        {(scene.cycleNumber || 1) > 1 && (
-                          <span className="px-1.5 py-0.5 bg-zinc-200 text-zinc-800 text-[9px] font-black uppercase rounded-xs">
-                            Giro {scene.cycleNumber}
-                          </span>
-                        )}
-                        {isCurrentScene && (
-                          <span className="px-1.5 py-0.5 bg-rose-600 text-white text-[9px] font-black uppercase rounded-xs animate-pulse">
-                            NO AR AGORA
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2 text-[11px] mt-0.5">
-                        <span className="font-mono font-bold text-rose-600">
-                          {formatBRL(effectivePrice)}
-                        </span>
-                        <span className="text-zinc-400 line-through font-mono">
-                          {formatBRL(basePrice)}
-                        </span>
-                        <span className="text-emerald-700 font-bold bg-emerald-50 px-1.5 rounded-xs">
-                          {scene.customLivePriceCents
-                            ? 'Preço Fixo'
-                            : `${scene.discountPercent}% OFF`}
-                        </span>
-                        {scene.hostNote && (
-                          <span className="text-zinc-500 italic truncate max-w-md">
-                            · Nota: {scene.hostNote}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => handleTriggerScene(scene.id)}
-                      className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold rounded-xs flex items-center gap-1 cursor-pointer"
-                    >
-                      <Zap className="w-3 h-3 fill-white" />
-                      <span>Colocar No Ar</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() =>
-                        copyText(`scene-${scene.id}`, sceneLink, 'Link direto da cena copiado!')
-                      }
-                      className="px-2.5 py-1.5 bg-zinc-100 hover:bg-zinc-200 text-zinc-800 border border-zinc-200 text-[11px] font-bold rounded-xs flex items-center gap-1 cursor-pointer"
-                    >
-                      <Copy className="w-3 h-3" />
-                      <span>Link Direct</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => handleMoveScene(index, -1)}
-                      disabled={index === 0}
-                      className="p-1.5 bg-white border border-zinc-200 rounded-xs text-zinc-600 hover:text-zinc-900 disabled:opacity-40 cursor-pointer"
-                      title="Subir cena"
-                    >
-                      <ArrowUp className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleMoveScene(index, 1)}
-                      disabled={index === scenes.length - 1}
-                      className="p-1.5 bg-white border border-zinc-200 rounded-xs text-zinc-600 hover:text-zinc-900 disabled:opacity-40 cursor-pointer"
-                      title="Descer cena"
-                    >
-                      <ArrowDown className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleEditScene(scene)}
-                      className="p-1.5 bg-white border border-zinc-200 rounded-xs text-zinc-600 hover:text-zinc-900 cursor-pointer"
-                      title="Editar cena"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteScene(scene.id)}
-                      className="p-1.5 bg-white border border-zinc-200 rounded-xs text-zinc-400 hover:text-red-600 cursor-pointer"
-                      title="Excluir cena"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-              );
-            })
-          )}
-        </div>
-
-        {/* Formulário Adicionar / Editar Cena */}
-        <form
-          onSubmit={handleAddOrUpdateScene}
-          className="p-4 bg-zinc-50 border border-zinc-200 rounded-xs space-y-3"
-        >
-          <div className="flex items-center justify-between">
-            <h4 className="text-xs font-black uppercase tracking-wider text-zinc-800 flex items-center gap-1.5">
-              <Plus className="w-3.5 h-3.5 text-rose-600" />
-              {editingSceneId ? 'Editar Cena Selecionada' : 'Adicionar Nova Cena ao Storyboard'}
-            </h4>
-            {editingSceneId && (
-              <button
-                type="button"
-                onClick={resetSceneForm}
-                className="text-xs text-zinc-500 hover:text-zinc-900 underline cursor-pointer"
-              >
-                Cancelar edição
-              </button>
-            )}
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 text-xs">
-            <div className="sm:col-span-4">
-              <label className="block font-bold text-zinc-700 mb-1">Produto da Cena:</label>
-              <select
-                value={sceneProductId}
-                onChange={(e) => setSceneProductId(e.target.value)}
-                className="w-full px-2.5 py-2 bg-white border border-zinc-300 rounded-xs"
-              >
-                {products.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name} ({formatBRL(p.variants?.[0]?.priceCents || 0)})
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="sm:col-span-2">
-              <label className="block font-bold text-zinc-700 mb-1">Início (MM:SS):</label>
-              <div className="flex gap-1">
-                <input
-                  type="text"
-                  value={sceneTimeMMSS}
-                  onChange={(e) => setSceneTimeMMSS(e.target.value)}
-                  placeholder="00:45"
-                  className="w-full px-2.5 py-2 bg-white border border-zinc-300 rounded-xs font-mono"
-                />
-                <button
-                  type="button"
-                  onClick={() => setSceneTimeMMSS(formatSecondsToMMSS(monitorSeconds))}
-                  className="px-2 bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 rounded-xs font-bold cursor-pointer"
-                  title="Puxar tempo atual do Monitor acima"
-                >
-                  ⏱️
-                </button>
-              </div>
-            </div>
-
-            <div className="sm:col-span-2">
-              <label className="block font-bold text-zinc-700 mb-1">Desconto (%):</label>
-              <input
-                type="number"
-                min={0}
-                max={90}
-                value={sceneDiscount}
-                onChange={(e) => setSceneDiscount(Number(e.target.value))}
-                className="w-full px-2.5 py-2 bg-white border border-zinc-300 rounded-xs font-mono"
-              />
-            </div>
-
-            <div className="sm:col-span-2">
-              <label className="block font-bold text-zinc-700 mb-1">Preço Fixo (Opcional R$):</label>
-              <input
-                type="text"
-                value={sceneCustomPriceReais}
-                onChange={(e) => setSceneCustomPriceReais(e.target.value)}
-                placeholder="Ex: 299.90"
-                className="w-full px-2.5 py-2 bg-white border border-zinc-300 rounded-xs font-mono"
-              />
-            </div>
-
-            <div className="sm:col-span-2">
-              <label className="block font-bold text-zinc-700 mb-1">Título da Cena:</label>
-              <input
-                type="text"
-                value={sceneTitle}
-                onChange={(e) => setSceneTitle(e.target.value)}
-                placeholder="Look Linho Areia"
-                className="w-full px-2.5 py-2 bg-white border border-zinc-300 rounded-xs"
-              />
-            </div>
-
-            <div className="sm:col-span-5">
-              <label className="block font-bold text-zinc-700 mb-1">
-                Nota Secreta para Apresentadora (Fala/Argumento):
-              </label>
-              <input
-                type="text"
-                value={sceneHostNote}
-                onChange={(e) => setSceneHostNote(e.target.value)}
-                placeholder="Ex: Mostrar detalhe da fenda e avisar que o M tem só 2 unidades!"
-                className="w-full px-2.5 py-2 bg-white border border-zinc-300 rounded-xs"
-              />
-            </div>
-
-            <div className="sm:col-span-5">
-              <label className="block font-bold text-zinc-700 mb-1">
-                Faixa Fixada desta Cena (Opcional):
-              </label>
-              <input
-                type="text"
-                value={scenePinnedMessage}
-                onChange={(e) => setScenePinnedMessage(e.target.value)}
-                placeholder="Ex: CENA 2 • Blazer Alfaiataria com 25% OFF só até 02:00!"
-                className="w-full px-2.5 py-2 bg-white border border-zinc-300 rounded-xs"
-              />
-            </div>
-
-            <div className="sm:col-span-2 flex items-end">
-              <button
-                type="submit"
-                className="w-full py-2 bg-rose-600 hover:bg-rose-700 text-white font-black uppercase rounded-xs cursor-pointer"
-              >
-                {editingSceneId ? 'Atualizar Cena' : '+ Adicionar Cena'}
-              </button>
-            </div>
-          </div>
-        </form>
-      </div>
-
-      {/* Vendas da Live, Atendimento Direct (WhatsApp/Instagram) & API App */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <div className="lg:col-span-7 bg-white border border-zinc-200 rounded-xs shadow-xs p-5 space-y-3">
-          <div className="flex items-center justify-between pb-2 border-b border-zinc-100">
-            <div>
-              <h3 className="text-xs uppercase tracking-wider font-black text-zinc-950 flex items-center gap-2">
-                <MessageCircle className="w-4 h-4 text-emerald-600" />
-                Vendas Recentes & Atendimento Direct (WhatsApp / Instagram)
-              </h3>
-              <p className="text-[11px] text-zinc-500">
-                Acompanhe pedidos entrando durante a live e abra conversa direta com 1 clique.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={fetchSalesAndManifest}
-              className="px-2.5 py-1 bg-zinc-100 hover:bg-zinc-200 text-zinc-700 text-[11px] font-bold rounded-xs flex items-center gap-1 cursor-pointer"
-            >
-              <RefreshCw className={`w-3 h-3 ${loadingSales ? 'animate-spin' : ''}`} />
-              <span>Atualizar</span>
-            </button>
-          </div>
-
-          <div className="max-h-72 overflow-y-auto divide-y divide-zinc-100">
-            {sales.length === 0 ? (
-              <p className="py-6 text-center text-xs text-zinc-400">
-                Nenhum pedido registrado ainda. Assim que um cliente finalizar no checkout, aparecerá aqui.
-              </p>
-            ) : (
-              sales.map((sale) => {
-                const targetPhone = sanitizeWhatsappDigits(sale.customerPhone || storeWaDigits);
-                const firstItem = sale.items[0]?.productName || 'seu pedido Searchy';
-                const directText = `Olá ${sale.customerName}! Aqui é da equipe Searchy Live. Vimos seu pedido ${sale.displayId} (${firstItem} • ${sale.totalFormatted}). Podemos te ajudar com tamanho ou envio? Link da nossa Live: ${activeDirectLink}`;
-                const waUrl = targetPhone
-                  ? `https://wa.me/${targetPhone}?text=${encodeURIComponent(directText)}`
-                  : '';
-
-                return (
-                  <div
-                    key={sale.orderId}
-                    className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
-                  >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono font-bold text-zinc-900">{sale.displayId}</span>
-                        <span className="font-semibold text-zinc-800 truncate">
-                          {sale.customerName}
-                        </span>
-                        <span className="px-1.5 py-0.2 bg-zinc-100 text-zinc-700 text-[10px] font-mono rounded-xs">
-                          {sale.paymentMethod} · {sale.paymentStatus}
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-zinc-500 truncate mt-0.5">
-                        {sale.items.map((it) => `${it.quantity}x ${it.productName} (${it.size})`).join(', ')} —{' '}
-                        <strong className="text-emerald-700 font-mono">{sale.totalFormatted}</strong>
-                      </p>
-                    </div>
-
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {waUrl && (
-                        <a
-                          href={waUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold rounded-xs flex items-center gap-1"
-                        >
-                          <ExternalLink className="w-3 h-3" />
-                          <span>WhatsApp</span>
-                        </a>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() =>
-                          copyText(`dm-${sale.orderId}`, directText, 'Texto para Direct copiado!')
-                        }
-                        className="px-2.5 py-1 bg-zinc-900 hover:bg-zinc-800 text-white text-[10px] font-bold rounded-xs flex items-center gap-1 cursor-pointer"
-                      >
-                        <Copy className="w-3 h-3" />
-                        <span>Direct IG</span>
-                      </button>
-                    </div>
-                  </div>
-                );
-              })
-            )}
-          </div>
-        </div>
-
-        {/* Painel Preparado para Vínculo com App Mobile */}
-        <div className="lg:col-span-5 bg-white border border-zinc-200 rounded-xs shadow-xs p-5 space-y-3">
-          <div className="flex items-center justify-between pb-2 border-b border-zinc-100">
-            <h3 className="text-xs uppercase tracking-wider font-black text-zinc-950 flex items-center gap-2">
-              <Smartphone className="w-4 h-4 text-rose-600" />
-              Integração & Deep Links (App Mobile / Direct)
-            </h3>
-            <button
-              type="button"
-              onClick={() => setShowAppIntegration((v) => !v)}
-              className="text-[11px] font-bold text-rose-600 hover:text-rose-800 cursor-pointer"
-            >
-              {showAppIntegration ? 'Recolher detalhes' : 'Ver endpoints'}
-            </button>
-          </div>
-
-          <p className="text-[11px] text-zinc-600 leading-relaxed">
-            A API e os Deep Links da Live já estão prontos para conectar um futuro aplicativo iOS/Android ou disparos via Instagram Direct e WhatsApp:
-          </p>
-
-          <div className="space-y-2 text-[11px]">
-            <div className="p-2.5 bg-zinc-50 border border-zinc-200 rounded-xs flex items-center justify-between gap-2">
-              <div className="min-w-0">
-                <span className="font-bold text-zinc-700 block">Link Direto Web / Mobile:</span>
-                <code className="text-[10px] text-zinc-600 font-mono truncate block">
-                  {activeDirectLink}
-                </code>
-              </div>
-              <button
-                type="button"
-                onClick={() => copyText('manifest-web', activeDirectLink, 'Link copiado!')}
-                className="px-2 py-1 bg-zinc-900 text-white rounded-xs text-[10px] font-bold cursor-pointer shrink-0"
-              >
-                Copiar
-              </button>
-            </div>
-
-            <div className="p-2.5 bg-zinc-50 border border-zinc-200 rounded-xs flex items-center justify-between gap-2">
-              <div className="min-w-0">
-                <span className="font-bold text-zinc-700 block">Manifesto JSON para o App:</span>
-                <code className="text-[10px] text-zinc-600 font-mono truncate block">
-                  /api/v1/app/live/manifest
-                </code>
-              </div>
-              <button
-                type="button"
-                onClick={() =>
-                  copyText(
-                    'manifest-url',
-                    `${origin}/api/v1/app/live/manifest`,
-                    'Endpoint do Manifesto copiado!'
-                  )
-                }
-                className="px-2 py-1 bg-zinc-900 text-white rounded-xs text-[10px] font-bold cursor-pointer shrink-0"
-              >
-                Copiar
-              </button>
-            </div>
-          </div>
-
-          {showAppIntegration && appManifest && (
-            <div className="p-3 bg-zinc-950 text-zinc-200 rounded-xs font-mono text-[10px] space-y-1 overflow-x-auto">
-              <div>Scheme App: {appManifest.appSchemePattern}</div>
-              <div>Sessão Atual: GET {appManifest.endpoints?.currentSession}</div>
-              <div>Stream Tempo Real: SSE {appManifest.endpoints?.realtimeStreamSse}</div>
-              <div>Chat: POST {appManifest.endpoints?.sendChat}</div>
-              <div>Reação: POST {appManifest.endpoints?.sendReaction}</div>
-              <div>Checkout: POST {appManifest.endpoints?.createOrder}</div>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Disparo Rápido Fora do Roteiro & Seleção Visual para o Storyboard (Catálogo Completo) */}
-      {(() => {
-        const filteredCatalogProducts = products.filter(
-          (p) =>
-            !catalogSearch ||
-            p.name.toLowerCase().includes(catalogSearch.toLowerCase()) ||
-            p.slug.toLowerCase().includes(catalogSearch.toLowerCase())
-        );
-        const notYetSelectedCount = filteredCatalogProducts.filter(
-          (p) => !smartBaseItems.some((b) => b.productId === p.id)
-        ).length;
-
-        return (
-          <div className="bg-white border border-zinc-200 rounded-xs shadow-xs p-5 space-y-4">
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3 border-b border-zinc-100">
-              <div>
-                <h3 className="text-sm font-bold text-zinc-950 flex items-center gap-2">
-                  <Zap className="w-4 h-4 text-amber-500 fill-amber-500" />
-                  Catálogo Completo: Selecionar para o Storyboard ou Disparar Agora
-                </h3>
-                <p className="text-xs text-zinc-500">
-                  Marque <strong>"Rodar no Storyboard"</strong> nas fotos que deseja incluir na distribuição automática acima, ou clique em <strong>Disparar Agora</strong> ({flashDiscount}% OFF).
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                {notYetSelectedCount > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => handleAddVisibleToSmartStoryboard(filteredCatalogProducts)}
-                    className="px-2.5 py-1.5 bg-zinc-100 hover:bg-zinc-200 text-zinc-900 border border-zinc-300 text-[11px] font-bold rounded-xs cursor-pointer whitespace-nowrap"
-                  >
-                    + Selecionar visíveis ({notYetSelectedCount})
-                  </button>
-                )}
-                {smartBaseItems.length > 0 && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSmartBaseItems([]);
-                        showNotification('Todas as peças foram removidas da fila do Storyboard.');
-                      }}
-                      className="px-2.5 py-1.5 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-[11px] font-bold rounded-xs flex items-center gap-1 cursor-pointer whitespace-nowrap"
-                    >
-                      <Trash2 className="w-3 h-3" />
-                      <span>Limpar seleção ({smartBaseItems.length})</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowSmartBuilder(true);
-                        storyboardSectionRef.current?.scrollIntoView({
-                          behavior: 'smooth',
-                          block: 'start',
-                        });
-                      }}
-                      className="px-2.5 py-1.5 bg-zinc-950 hover:bg-black text-white text-[11px] font-bold rounded-xs flex items-center gap-1 cursor-pointer whitespace-nowrap"
-                    >
-                      <ArrowUp className="w-3 h-3 text-amber-400" />
-                      <span>Ver no Storyboard ({smartBaseItems.length})</span>
-                    </button>
-                  </>
-                )}
-                <div className="relative">
-                  <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-2.5" />
-                  <input
-                    type="text"
-                    value={catalogSearch}
-                    onChange={(e) => setCatalogSearch(e.target.value)}
-                    placeholder="Buscar peça do acervo..."
-                    className="pl-8 pr-3 py-1.5 text-xs border border-zinc-300 rounded-xs w-52 sm:w-60"
-                  />
-                </div>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-              {filteredCatalogProducts.map((product) => {
-                const isCurrentlyActive = liveSession?.activeProductId === product.id;
-                const storyboardIndex = smartBaseItems.findIndex(
-                  (item) => item.productId === product.id
-                );
-                const isInStoryboard = storyboardIndex !== -1;
-                const basePrice = product.variants?.[0]?.priceCents || 29900;
-                const liveDiscountedPrice = Math.round(basePrice * (1 - flashDiscount / 100));
-
-                return (
-                  <div
-                    key={product.id}
-                    className={`border rounded-xs p-3.5 flex flex-col justify-between transition-all ${
-                      isCurrentlyActive
-                        ? 'border-rose-500 bg-rose-50/40 ring-2 ring-rose-500/20 shadow-md'
-                        : isInStoryboard
-                          ? 'border-emerald-500 bg-emerald-50/25 ring-1 ring-emerald-500/20 shadow-xs'
-                          : 'border-zinc-200 bg-white hover:border-zinc-300'
+                    onClick={() => setChatFilter((f) => (f === 'ALL' ? 'CUSTOMERS' : 'ALL'))}
+                    className={`px-2.5 py-1 text-[11px] font-semibold rounded-xs border cursor-pointer whitespace-nowrap ${
+                      chatFilter === 'CUSTOMERS'
+                        ? 'bg-zinc-900 text-white border-zinc-900'
+                        : 'bg-zinc-100 text-zinc-700 border-zinc-200'
                     }`}
                   >
-                    <div>
-                      <div className="relative aspect-3/4 w-full bg-zinc-100 rounded-xs overflow-hidden mb-2.5 border border-zinc-200">
-                        <img
-                          src={
-                            product.coverImage ||
-                            product.primaryImage ||
-                            product.images?.[0]?.url ||
-                            '/assets/aistudio/image_e205ea13.png'
-                          }
-                          alt={product.name}
-                          className="w-full h-full object-cover"
-                        />
-                        {isCurrentlyActive && (
-                          <span className="absolute top-2 left-2 bg-rose-600 text-white font-black text-[9px] uppercase tracking-widest px-2 py-0.5 rounded-xs shadow-md animate-pulse">
-                            NO AR AGORA
-                          </span>
-                        )}
-                        {isInStoryboard && (
-                          <span className="absolute top-2 right-2 bg-emerald-600 text-white font-black text-[9px] uppercase tracking-wider px-2 py-0.5 rounded-xs shadow-md flex items-center gap-1">
-                            <Check className="w-3 h-3" />#{storyboardIndex + 1} Storyboard
-                          </span>
-                        )}
-                      </div>
+                    {chatFilter === 'CUSTOMERS' ? 'Só clientes' : 'Todas mensagens'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onRefreshLive}
+                    className="p-1.5 bg-zinc-100 hover:bg-zinc-200 border border-zinc-200 rounded-xs cursor-pointer"
+                    title="Atualizar chat agora"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5 text-zinc-700" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleResetDemo}
+                    className="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[11px] font-semibold rounded-xs cursor-pointer whitespace-nowrap"
+                  >
+                    Limpar chat
+                  </button>
+                </div>
+              </div>
 
-                      <span className="text-[10px] text-zinc-400 font-mono uppercase tracking-wider block">
-                        {product.categoryName || product.category?.name || 'Coleção'}
-                      </span>
-                      <h4 className="font-bold text-xs text-zinc-950 line-clamp-2 leading-tight mt-0.5">
-                        {product.name}
-                      </h4>
-
-                      <div className="mt-2 flex items-baseline justify-between">
-                        <div>
-                          <span className="text-xs font-bold text-rose-600 font-mono">
-                            {formatBRL(liveDiscountedPrice)}
-                          </span>
-                          <span className="text-[10px] text-zinc-400 line-through font-mono ml-1.5">
-                            {formatBRL(basePrice)}
-                          </span>
-                        </div>
-                        <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.2 rounded-xs">
-                          {flashDiscount}% OFF
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="mt-3 pt-2.5 border-t border-zinc-100 space-y-2">
-                      <label
-                        className={`w-full px-2.5 py-1.5 rounded-xs border text-[11px] font-bold flex items-center justify-between gap-2 cursor-pointer transition-colors select-none ${
-                          isInStoryboard
-                            ? 'bg-emerald-50 border-emerald-400 text-emerald-900'
-                            : 'bg-zinc-50 hover:bg-zinc-100 border-zinc-200 text-zinc-700'
-                        }`}
+              {/* Respostas Rápidas */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-medium text-zinc-500 flex items-center gap-1">
+                    <Sparkles className="w-3 h-3 text-amber-500" />
+                    Respostas rápidas (1 clique envia no chat)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowQuickReplyEditor((v) => !v)}
+                    className="text-[11px] font-semibold text-zinc-600 hover:text-zinc-900 underline cursor-pointer"
+                  >
+                    {showQuickReplyEditor ? 'Fechar edição' : 'Editar respostas'}
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {quickReplies.map((qr) => (
+                    <div key={qr.id} className="inline-flex items-center">
+                      <button
+                        type="button"
+                        onClick={() => sendHostMessage(qr.message)}
+                        title={qr.message}
+                        className="px-2.5 py-1 bg-zinc-100 hover:bg-rose-600 hover:text-white text-zinc-800 border border-zinc-200 rounded-xs text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap"
                       >
-                        <span className="flex items-center gap-2">
-                          <input
-                            type="checkbox"
-                            checked={isInStoryboard}
-                            onChange={() => handleToggleProductInSmartStoryboard(product)}
-                            className="accent-emerald-600 w-3.5 h-3.5 cursor-pointer"
-                          />
-                          <span>Rodar no Storyboard</span>
-                        </span>
-                        {isInStoryboard && (
-                          <span className="text-[10px] font-mono font-black text-emerald-700">
-                            #{storyboardIndex + 1}
-                          </span>
-                        )}
-                      </label>
-
-                      {isCurrentlyActive ? (
+                        {qr.label}
+                      </button>
+                      {showQuickReplyEditor && (
                         <button
                           type="button"
-                          onClick={handleClearHighlight}
-                          className="w-full py-2 bg-zinc-900 hover:bg-zinc-800 text-white text-[11px] font-bold uppercase rounded-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                          onClick={() => handleDeleteQuickReply(qr.id)}
+                          className="ml-0.5 p-1 text-red-500 hover:text-red-700 cursor-pointer"
+                          title="Remover resposta rápida"
                         >
-                          <X className="w-3.5 h-3.5" />
-                          <span>Pausar Oferta</span>
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => handleHighlightOverride(product.id)}
-                          className="w-full py-2 bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-black uppercase tracking-wider rounded-xs flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
-                        >
-                          <Zap className="w-3.5 h-3.5 fill-white" />
-                          <span>Disparar Agora</span>
+                          <X className="w-3 h-3" />
                         </button>
                       )}
                     </div>
+                  ))}
+                </div>
+
+                {showQuickReplyEditor && (
+                  <form
+                    onSubmit={handleAddQuickReply}
+                    className="p-2.5 bg-zinc-50 border border-zinc-200 rounded-xs grid grid-cols-1 sm:grid-cols-12 gap-2"
+                  >
+                    <input
+                      type="text"
+                      value={newQrLabel}
+                      onChange={(e) => setNewQrLabel(e.target.value)}
+                      placeholder="Nome do botão (ex: Troca Fácil)"
+                      className="sm:col-span-4 px-2.5 py-1.5 text-xs border border-zinc-300 rounded-xs bg-white"
+                    />
+                    <input
+                      type="text"
+                      value={newQrMessage}
+                      onChange={(e) => setNewQrMessage(e.target.value)}
+                      placeholder="Texto da resposta que irá para o chat"
+                      className="sm:col-span-6 px-2.5 py-1.5 text-xs border border-zinc-300 rounded-xs bg-white"
+                    />
+                    <button
+                      type="submit"
+                      className="sm:col-span-2 px-2 py-1.5 bg-zinc-900 text-white text-xs font-semibold rounded-xs cursor-pointer"
+                    >
+                      Salvar
+                    </button>
+                  </form>
+                )}
+              </div>
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  sendHostMessage(hostChatMessage);
+                }}
+                className="flex gap-2"
+              >
+                <input
+                  type="text"
+                  value={hostChatMessage}
+                  onChange={(e) => setHostChatMessage(e.target.value)}
+                  placeholder="Responder como apresentadora / equipe..."
+                  className="flex-1 px-3 py-2 text-xs border border-zinc-300 rounded-xs focus:outline-none focus:border-zinc-900"
+                />
+                <button
+                  type="submit"
+                  disabled={sendingChat}
+                  className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold rounded-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-50"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>Enviar</span>
+                </button>
+              </form>
+
+              <div className="border border-zinc-200 rounded-xs bg-zinc-50 max-h-60 overflow-y-auto divide-y divide-zinc-200/70">
+                {visibleChatMessages.length > 0 ? (
+                  visibleChatMessages.map((msg) => (
+                    <div
+                      key={msg.id}
+                      className="px-3 py-2 flex items-center justify-between gap-2 text-xs hover:bg-white transition-colors"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          {msg.isHost && (
+                            <span className="text-[10px] font-bold text-rose-700">Equipe ·</span>
+                          )}
+                          <span className="font-semibold text-zinc-900 truncate">
+                            {msg.userName}
+                          </span>
+                          <span className="text-[10px] font-mono text-zinc-400 tabular-nums">
+                            {new Date(msg.createdAt).toLocaleTimeString([], {
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}
+                          </span>
+                        </div>
+                        <p className="text-zinc-600 break-words">{msg.message}</p>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {!msg.isHost && (
+                          <button
+                            type="button"
+                            onClick={() => setHostChatMessage(`@${msg.userName} `)}
+                            className="px-2 py-1 bg-zinc-100 hover:bg-zinc-900 hover:text-white text-zinc-700 text-[11px] font-semibold rounded-xs cursor-pointer whitespace-nowrap"
+                            title="Responder mencionando cliente"
+                          >
+                            Responder
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteChat(msg.id)}
+                          className="p-1 text-zinc-400 hover:text-red-600 hover:bg-red-50 rounded-xs cursor-pointer"
+                          title="Excluir mensagem"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                ) : (
+                  <div className="py-6 text-center text-xs text-zinc-500">
+                    Nenhuma mensagem no chat neste filtro.
                   </div>
-                );
-              })}
+                )}
+              </div>
             </div>
           </div>
-        );
-      })()}
+        </div>
+      </div>
+
+      {/* MODO 2: PREPARAR LIVE */}
+      {directorMode === 'PREPARE' && (
+        <LivePrepareSection
+          liveSession={liveSession}
+          products={products}
+          authFetch={authFetch}
+          canEditAchadinhos={user?.role === 'OWNER' || user?.role === 'EDITOR'}
+          storeName={storeSettings?.storeName || 'Searchy'}
+          onNotify={showNotification}
+          onAchadinhosChanged={fetchAchadinhos}
+          origin={origin}
+          activeDirectLink={activeDirectLink}
+          copiedKey={copiedKey}
+          onCopyText={copyText}
+          titleInput={titleInput}
+          setTitleInput={setTitleInput}
+          youtubeUrlInput={youtubeUrlInput}
+          setYoutubeUrlInput={setYoutubeUrlInput}
+          detectedYoutubeId={detectedYoutubeId}
+          statusInput={statusInput}
+          setStatusInput={setStatusInput}
+          flashDiscount={flashDiscount}
+          setFlashDiscount={setFlashDiscount}
+          pinnedInput={pinnedInput}
+          setPinnedInput={setPinnedInput}
+          playbackMode={playbackMode}
+          savingSettings={savingSettings}
+          onSaveSettings={handleSaveSettings}
+          onChangePlaybackMode={handleChangePlaybackMode}
+          storyboardSectionRef={storyboardSectionRef}
+          scenes={scenes}
+          setScenes={setScenes}
+          showSmartBuilder={showSmartBuilder}
+          setShowSmartBuilder={setShowSmartBuilder}
+          smartBaseItems={smartBaseItems}
+          setSmartBaseItems={setSmartBaseItems}
+          monitorSeconds={monitorSeconds}
+          monitorDurationSeconds={monitorDurationSeconds}
+          savingStoryboard={savingStoryboard}
+          onSaveStoryboard={handleSaveStoryboard}
+          onApplySmartPlan={async (generatedScenes, switchToVideoAuto, summaryText) => {
+            setScenes(generatedScenes);
+            const nextMode: LivePlaybackMode = switchToVideoAuto
+              ? 'VIDEO_TIME_AUTO'
+              : playbackMode;
+            if (switchToVideoAuto) {
+              setPlaybackMode('VIDEO_TIME_AUTO');
+            }
+            await handleSaveStoryboard(
+              generatedScenes,
+              quickReplies,
+              `Storyboard inteligente aplicado: ${summaryText}`,
+              nextMode
+            );
+          }}
+          onTriggerScene={handleTriggerScene}
+          onMoveScene={handleMoveScene}
+          onEditScene={handleEditScene}
+          onDeleteScene={handleDeleteScene}
+          editingSceneId={editingSceneId}
+          resetSceneForm={resetSceneForm}
+          sceneProductId={sceneProductId}
+          setSceneProductId={setSceneProductId}
+          sceneTitle={sceneTitle}
+          setSceneTitle={setSceneTitle}
+          sceneTimeMMSS={sceneTimeMMSS}
+          setSceneTimeMMSS={setSceneTimeMMSS}
+          sceneDiscount={sceneDiscount}
+          setSceneDiscount={setSceneDiscount}
+          sceneCustomPriceReais={sceneCustomPriceReais}
+          setSceneCustomPriceReais={setSceneCustomPriceReais}
+          scenePinnedMessage={scenePinnedMessage}
+          setScenePinnedMessage={setScenePinnedMessage}
+          sceneHostNote={sceneHostNote}
+          setSceneHostNote={setSceneHostNote}
+          onAddOrUpdateScene={handleAddOrUpdateScene}
+          catalogSearch={catalogSearch}
+          setCatalogSearch={setCatalogSearch}
+          onToggleProductInSmartStoryboard={handleToggleProductInSmartStoryboard}
+          onAddVisibleToSmartStoryboard={handleAddVisibleToSmartStoryboard}
+          onClearSmartSelection={() => {
+            setSmartBaseItems([]);
+            showNotification('Seleção do storyboard limpa.');
+          }}
+          onHighlightOverride={(pid) => handleHighlightOverride(pid)}
+          onClearHighlight={() => handleClearHighlight()}
+        />
+      )}
+
+      {/* MODO 3: RESULTADOS */}
+      {directorMode === 'RESULTS' && (
+        <LiveResultsSection
+          sales={sales}
+          achadinhos={achadinhos}
+          activeAchadinhoId={
+            liveSession?.activeHighlight?.type === 'ACHADINHO'
+              ? liveSession.activeHighlight.achadinho.id
+              : null
+          }
+          storeName={storeSettings?.storeName || 'Searchy'}
+          activeReservationsCount={activeReservationsCount}
+          viewerCount={liveSession?.viewerCount ?? 0}
+          likeCount={liveSession?.likeCount ?? 0}
+          loadingSales={loadingSales}
+          appManifest={appManifest}
+          activeDirectLink={activeDirectLink}
+          storeWaDigits={storeWaDigits}
+          origin={origin}
+          copiedKey={copiedKey}
+          onCopyText={copyText}
+          onHighlightAchadinho={(id) => handleHighlightAchadinho(id)}
+          onRefreshResults={async () => {
+            await Promise.all([onRefreshLive(), fetchSales(), fetchAchadinhos()]);
+          }}
+          onLoadManifest={fetchManifest}
+        />
+      )}
     </div>
   );
 };

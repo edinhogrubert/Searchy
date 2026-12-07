@@ -14,6 +14,10 @@ import type {
   LiveStoryboardScene,
 } from '../shared/domain/liveStoryboard.ts';
 import type { PricingProtectionConfig } from '../shared/domain/pricingAudit.ts';
+import type {
+  AchadinhoDestinationType,
+  LiveHighlightKind,
+} from '../shared/domain/liveHighlight.ts';
 
 export type UserRole = 'OWNER' | 'EDITOR' | 'OPERATOR' | 'CUSTOMER';
 
@@ -377,7 +381,12 @@ export const liveSessions = pgTable('live_sessions', {
   youtubeUrl: text('youtube_url').notNull(),
   status: text('status').$type<'LIVE' | 'UPCOMING' | 'ENDED'>().notNull().default('LIVE'),
   playbackMode: text('playback_mode').$type<LivePlaybackMode>().notNull().default('LIVE_MANUAL'),
+  activeHighlightType: text('active_highlight_type')
+    .$type<LiveHighlightKind>()
+    .notNull()
+    .default('PRODUCT'),
   activeProductId: text('active_product_id'),
+  activeAchadinhoId: text('active_achadinho_id'),
   activeVariantId: text('active_variant_id'),
   activeSceneId: text('active_scene_id'),
   flashDiscountPercent: integer('flash_discount_percent').notNull().default(20),
@@ -389,6 +398,30 @@ export const liveSessions = pgTable('live_sessions', {
   likeCount: integer('like_count').notNull().default(0),
   highlightedAt: timestamp('highlighted_at', { withTimezone: true }),
   startedAt: timestamp('started_at', { withTimezone: true }),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const achadinhos = pgTable('achadinhos', {
+  id: text('id').primaryKey(),
+  code: text('code').notNull().unique(),
+  title: text('title').notNull(),
+  description: text('description').notNull().default(''),
+  categoryTag: text('category_tag').notNull().default(''),
+  imageUrl: text('image_url').notNull().default(''),
+  priceLabel: text('price_label').notNull().default(''),
+  sourceLabel: text('source_label').notNull().default('Loja parceira'),
+  couponCode: text('coupon_code').notNull().default(''),
+  destinationType: text('destination_type')
+    .$type<AchadinhoDestinationType>()
+    .notNull()
+    .default('EXTERNAL'),
+  destinationUrl: text('destination_url').notNull(),
+  clickCount: integer('click_count').notNull().default(0),
+  liveClickCount: integer('live_click_count').notNull().default(0),
+  pageClickCount: integer('page_click_count').notNull().default(0),
+  isPublished: boolean('is_published').notNull().default(true),
+  isActive: boolean('is_active').notNull().default(true),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });
 

@@ -13,6 +13,7 @@ Este documento especifica os principais **Casos de Uso (Use Cases)** da platafor
 6. [UC-06: Solicitar Troca ou Devolução (Pós-venda)](#uc-06-solicitar-troca-ou-devolução-pós-venda)
 7. [UC-07: Auditoria Financeira e Proteção de Margem (Pricing Guard)](#uc-07-auditoria-financeira-e-proteção-de-margem-pricing-guard)
 8. [UC-08: Narração ao Vivo por Voz (WebRTC P2P) sobre Vídeo Gravado](#uc-08-narração-ao-vivo-por-voz-webrtc-p2p-sobre-vídeo-gravado)
+9. [UC-09: Curadoria de Achadinhos, Página Pública e Destaque na Live](#uc-09-curadoria-de-achadinhos-página-pública-e-destaque-na-live)
 
 ---
 
@@ -173,3 +174,25 @@ Este documento especifica os principais **Casos de Uso (Use Cases)** da platafor
 - **TURN não configurado:** O sistema utiliza servidores STUN padrão para conexões P2P diretas sem bloquear a inicialização e exibe no painel apenas o aviso informativo *"TURN não configurado; conexões P2P serão utilizadas quando possível."*
 - **Limite de ouvintes P2P atingido:** Novos espectadores continuam assistindo ao vídeo do YouTube, chat e ofertas normalmente, recebendo aviso educado de que a sala de voz atingiu a lotação configurada.
 - **Rede corporativa/4G com NAT estrito (sem TURN):** Caso a negociação P2P não complete em uma rede específica, o cliente continua acompanhando o vídeo e as ofertas normalmente; opcionalmente, o administrador pode configurar `WEBRTC_TURN_URL`, `WEBRTC_TURN_USERNAME` e `WEBRTC_TURN_CREDENTIAL` no `.env`.
+
+---
+
+## UC-09: Curadoria de Achadinhos, Página Pública e Destaque na Live
+
+- **Ator Principal:** Equipe (`OWNER`, `EDITOR` ou `OPERATOR`) e Visitante/Cliente.
+- **Resumo:** Cadastro de itens externos de curadoria (**Achadinhos**) com código curto (`#ACH`), leitura opcional de link protegida contra SSRF, exibição na página pública `/achadinhos`, destaque ao vivo na mesma tela da Live alternando com produtos próprios e geração local de card `1080×1920` para Stories/WhatsApp com custo zero.
+- **Pré-condições:** Usuário autenticado como `OWNER` ou `EDITOR` para cadastrar/editar achadinhos (`OPERATOR` pode destacar durante a live).
+
+### Fluxo Principal (Caminho Feliz):
+1. O administrador acessa **Gestão → Achadinhos** ou **Gestão → Ao Vivo → Preparar live** (ou usa **Cadastrar rápido** em **Operar agora**), cola um link `https://` de loja parceira e opcionalmente clica em **Puxar dados** para preencher título, foto e origem automaticamente (com fallback manual imediato caso o site externo bloqueie leitura).
+2. O sistema alerta caso o link já tenha sido cadastrado em outro achadinho, valida URL segura (`https://` em produção), salva o item com código curto único (`ACH-001`, etc.) e registra entrada na trilha de auditoria.
+3. Visitantes acessam `/achadinhos` (link exibido automaticamente no topo quando há achadinhos publicados) ou um link direto `?achadinho=CODIGO`, filtram por código/título/loja e clicam em **Ver achadinho na {loja} ↗**.
+4. O clique passa pela rota `/api/v1/achadinhos/:codeOrId/go?source=PAGE` (ou `source=LIVE`), que incrementa de forma anônima os contadores de cliques (`clickCount`, `liveClickCount`, `pageClickCount`) sem coletar dados pessoais e redireciona com `302` e `Referrer-Policy: no-referrer`.
+5. Durante a Live, em **Operar agora**, a apresentadora alterna no mesmo painel entre **Produto da loja** e **Achadinho** (com aviso opcional no chat e botão temporário **Desfazer destaque** por 8 segundos). Na tela do espectador, o `LiveHighlightContainer` troca instantaneamente o card para `AchadinhoHighlight` sem botão de sacola/checkout da loja.
+6. Em **Resultados**, a equipe acompanha o ranking de achadinhos mais clicados (`Live` vs `Página`), pode re-destacar qualquer item em 1 clique ou gerar o card pronto para Stories/WhatsApp localmente no navegador via Canvas.
+
+### Fluxos Alternativos / Exceções:
+- **Modo `VIDEO_TIME_AUTO` ativo ao destacar um Achadinho:** O backend alterna automaticamente para `LIVE_MANUAL` e notifica a apresentadora para impedir que o roteiro de vídeo sobrescreva o achadinho no ar.
+- **Link externo bloqueado por SSRF ou protocolo inválido:** O backend rejeita endereços privados, loopback, metadata de cloud ou protocolos inseguros, permitindo sempre o preenchimento manual seguro com URL `https://`.
+- **Exclusão de achadinho com histórico:** O sistema aplica arquivamento lógico (`isActive = false`) preservando métricas históricas de cliques e trilha de auditoria.
+

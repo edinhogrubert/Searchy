@@ -19,6 +19,11 @@ interface LiveVoiceHostControlProps {
   monitorPlaying: boolean;
   serverVoiceState?: LiveVoicePublicState;
   showNotification: (msg: string, type?: 'success' | 'error') => void;
+  onBroadcastStateChange?: (state: {
+    active: boolean;
+    isMuted: boolean;
+    connectedListeners: number;
+  }) => void;
 }
 
 const CAP_OPTIONS = [5, 10, 20, 30];
@@ -30,6 +35,7 @@ export const LiveVoiceHostControl: React.FC<LiveVoiceHostControlProps> = ({
   monitorPlaying,
   serverVoiceState,
   showNotification,
+  onBroadcastStateChange,
 }) => {
   const [isBroadcasting, setIsBroadcasting] = useState(false);
   const [isStarting, setIsStarting] = useState(false);
@@ -69,6 +75,14 @@ export const LiveVoiceHostControl: React.FC<LiveVoiceHostControlProps> = ({
       setConnectedCount(serverVoiceState.connectedListeners);
     }
   }, [serverVoiceState, isBroadcasting]);
+
+  useEffect(() => {
+    onBroadcastStateChange?.({
+      active: isBroadcasting,
+      isMuted,
+      connectedListeners: connectedCount,
+    });
+  }, [isBroadcasting, isMuted, connectedCount, onBroadcastStateChange]);
 
   const closePeer = useCallback((listenerId: string) => {
     const pc = peersRef.current.get(listenerId);

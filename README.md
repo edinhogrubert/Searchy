@@ -30,9 +30,13 @@ Plataforma completa de e-commerce D2C (*Direct-to-Consumer*) desenvolvida em arq
   - **Recomendações Complementares ("Complete o Look"):** Sugere peças de categorias complementares com base em vetores salvos e regras de composição.
 - **Lookbook Editorial Interativo:** Publicações editoriais com *hotspots* clicáveis diretamente sobre a imagem (ou vídeo) para visualizar e adicionar cada peça do look ao carrinho.
 - **Acesso Unificado (Entrar / Minha Conta):** Botão **Entrar** no cabeçalho (ou **Perfil** no celular) para clientes acompanharem pedidos, trocas, endereços e lista de desejos; o botão **Gestão** fica totalmente oculto para visitantes e clientes comuns, aparecendo somente após login de equipe (`OWNER`, `EDITOR` ou `OPERATOR`) ou pela rota direta `/gestao`.
-- **Live Commerce em Tempo Real (YouTube + SSE + Voz WebRTC P2P):**
-  - Transmissão de vídeo incorporada via YouTube (`www.youtube.com/embed` com `referrerPolicy="strict-origin-when-cross-origin"`), abertura sob clique via capa **Assistir Live** (evitando bloqueios anti-bot por autoplay em loop), botão **Destravar Player** na barra inferior para interação direta quando necessário e atualizações instantâneas via *Server-Sent Events* (`/api/v1/live/stream`): produto em destaque com janela de exibição (`MM:SS–MM:SS`), desconto relâmpago automático, mensagem fixada, contador de espectadores, reações flutuantes e chat ao vivo com badge de apresentadora.
-  - **Narração ao Vivo por Voz (WebRTC P2P Unilateral):** Permite narrar ao vivo sobre um vídeo gravado do YouTube com áudio em tempo real direto para os clientes (o cliente apenas escuta, nunca solicita microfone), com botão explícito **"Ouvir apresentadora"** (compatível com autoplay mobile), **auto-ducking** no navegador (reduz o volume do YouTube para `18%` enquanto a apresentadora fala) e **relógio de sessão** no servidor para sincronizar a posição do vídeo.
+- **Live Commerce em Tempo Real (YouTube + SSE + Voz WebRTC P2P + Destaque Polimórfico):**
+  - Transmissão de vídeo incorporada via YouTube (`www.youtube.com/embed` com `referrerPolicy="strict-origin-when-cross-origin"`), abertura sob clique via capa **Assistir Live**, botão **Destravar Player** e atualizações instantâneas via *Server-Sent Events* (`/api/v1/live/stream`) com payload público enxuto e cacheado.
+  - **Destaque Polimórfico (`Produto da Loja` ou `Achadinho`):** Permite alternar ao vivo entre peças próprias (tamanhos, estoque real, sacola, checkout e Pricing Guard) e **Achadinhos** de curadoria externa (código `#ACH`, loja parceira, preço referencial, cupom copiável e redirecionamento server-side `/go?source=LIVE`).
+  - **Narração ao Vivo por Voz (WebRTC P2P Unilateral):** Permite narrar ao vivo sobre um vídeo gravado do YouTube com áudio em tempo real direto para os clientes (somente ouvinte, nunca pede microfone do visitante), com **auto-ducking** e **relógio de sessão** no servidor.
+- **Página Pública de Achadinhos (`/achadinhos`):**
+  - Vitrine dedicada com busca instantânea por código (`#ACH`), título ou loja parceira, filtros por origem, link direto `?achadinho=CODIGO`, boas práticas de transparência/divulgação (identificação clara de loja externa, `rel="noopener noreferrer sponsored"` e contagem anônima via `/api/v1/achadinhos/:codeOrId/go?source=PAGE`).
+  - Exibição condicional no topo da vitrine quando existem achadinhos publicados e bloco opcional `achadinhos_showcase` no **Searchy Studio**.
 - **Carrinho, Checkout Protegido e Pós-venda:**
   - Cálculo de frete e barra de progresso de frete grátis.
   - Reserva temporária de estoque no checkout, suporte a **Idempotency-Key** e validação server-side de margem (**Pricing Guard**) com registro de `pricing_snapshot` congelado por pedido.
@@ -47,15 +51,16 @@ Plataforma completa de e-commerce D2C (*Direct-to-Consumer*) desenvolvida em arq
 - **Auditoria de Preços & Proteção de Margem (`Pricing Guard`):**
   - Cálculo automático de **piso absoluto** (custo + taxas + despesas fixas) e **piso recomendado** (incluindo margem mínima alvo), com controle configurável de acúmulo entre promoção, cupom e oferta de live.
   - Pré-auditoria automática ao salvar produtos, cupons e ofertas de live, além de auditoria completa sob demanda em lotes e correção assistida.
-- **Sala de Direção da Live Commerce (`LiveDirectorPanel`):**
-  - 3 modos de operação: **Ao Vivo Manual (`LIVE_MANUAL`)**, **Sincronizado ao Tempo do Vídeo (`VIDEO_TIME_AUTO`)** e **Estreia Programada pelo Servidor (`SERVER_PREMIERE_AUTO`)**.
-  - **Distribuidor Inteligente de Storyboard:** Detecta automaticamente a duração do vídeo do YouTube, sugere intervalos em tempos redondos (`AUTO_SMART` ou `CUSTOM_FIXED`), distribui sem repetir peças consecutivas (`SMART_SHUFFLE`, `SEQUENTIAL`, `PING_PONG`), oferece botão **"Limpar tudo"** e seleção direta via checkbox **"Rodar no Storyboard"** nos cards do catálogo.
-  - **Controle de Narração ao Vivo por Voz:** Abertura/fechamento de microfone com medidor de volume (VU meter), mute rápido, limite configurável de ouvintes P2P (`5 / 10 / 20 / 30`), sincronização manual de relógio e aviso claro quando TURN não está configurado.
-  - **Respostas Rápidas e Vendas Direct (WhatsApp/Instagram)** integradas ao fluxo de apresentação.
+- **Sala de Direção da Live Commerce em 3 Modos (`LiveDirectorPanel`):**
+  - **`Operar agora`:** Monitor do diretor, narração WebRTC P2P (mantidos montados ao trocar de aba), destaque atual (`[Produto da loja | Achadinho]`, cadastro rápido de achadinho, aviso opcional no chat, desfazer destaque por 8s), chat/moderação e respostas rápidas.
+  - **`Preparar live`:** Link do YouTube/OBS, modos (`LIVE_MANUAL`, `VIDEO_TIME_AUTO`, `SERVER_PREMIERE_AUTO`), Storyboard + Distribuidor Inteligente, catálogo da loja e Biblioteca de Achadinhos integrada.
+  - **`Resultados`:** Vendas recentes, reservas ativas, ranking de cliques em achadinhos (`Live` vs `Página`), gerador local de card `1080×1920` para Stories/WhatsApp, links diretos e manifesto do aplicativo mobile.
+- **Biblioteca de Achadinhos (Menu dedicado + Preparar Live):**
+  - Cadastro com leitura opcional de metadados OpenGraph protegida contra SSRF (validação DNS/IP privado, limite de redirecionamentos, limite de tamanho/tempo e controle de concorrência), detecção de link duplicado, arquivamento lógico, auditoria administrativa e gerador local de card para Stories/WhatsApp sem APIs pagas.
 - **Gestão de Pedidos, Devoluções e Cupons:** Atualização de status de pagamento/separação/envio, aprovação de trocas/devoluções e regras de cupons (`PERCENT` ou `FIXED`).
-- **Searchy Studio (Editor Visual Modular):** Personalização da página inicial com blocos reordenáveis, redimensionáveis (`50%` ou `100%`) e ocultáveis individualmente (incluindo SuperOfertas, Categorias, Lançamentos, Lookbook e Live), paleta de cores, tipografia, rascunho vs. publicação e versionamento com rollback.
+- **Searchy Studio (Editor Visual Modular):** Personalização da página inicial com blocos reordenáveis, redimensionáveis (`50%` ou `100%`) e ocultáveis individualmente (incluindo SuperOfertas, Categorias, Lançamentos, Lookbook, Live e Achadinhos), paleta de cores, tipografia, rascunho vs. publicação e versionamento com rollback.
 - **Biblioteca de Mídia:** Upload local de imagens em `/uploads`, deduplicação por hash SHA-256, organização em pastas (`Alfaiataria`, `Lookbook`, `Banners`, `Tecidos`, `Geral`), tags e ponto focal.
-- **Painel de IA & Embeddings:** Controle granular do uso da API Gemini (ativação por recurso, dimensionalidade `256/768/1536/3072`, limite diário, cache de consultas, delay de reindexação e botão de reindexação do catálogo + teste ao vivo).
+- **Painel de IA & Embeddings (Modo ONG / Custo Zero):** Controle granular do uso da API Gemini com **Modo ONG (`250 req/dia`)** pensado para o Free Tier da Gemini API sem faturamento ativo, cache de consultas e fallback lexical automático.
 - **Trilha de Auditoria e Equipe:** Logs de ações sensíveis (`audit_logs`) e gerenciamento de usuários pela conta proprietária (`OWNER`).
 
 ---
@@ -304,7 +309,8 @@ Por segurança, **o botão "Gestão" fica oculto para visitantes e clientes comu
 | **Catálogo & Busca** | `GET /categories`, `GET /products`, `GET /products/:slug`, `GET /products/:slug/recommendations` |
 | **IA & Embeddings** | `POST /search/semantic`, `POST /search/visual`, `GET /admin/embeddings/status`, `POST /admin/embeddings/reindex` |
 | **Checkout & Pós-venda** | `POST /shipping/calculate`, `POST /coupons/validate`, `POST /checkout/reserve`, `POST /checkout/orders`, `POST /payments/simulate-confirm`, `GET /customer/orders`, `POST /orders/lookup`, `POST /returns` |
-| **Live Commerce & Storyboard** | `GET /live/current`, `GET /live/stream` (SSE), `POST /live/chat`, `POST /live/react`, `PUT /admin/live/session`, `POST /admin/live/highlight`, `POST /admin/live/premiere/start`, `GET/POST/PUT/DELETE /admin/live/storyboard*` |
+| **Live Commerce & Storyboard** | `GET /live/current`, `GET /live/stream` (SSE), `POST /live/chat`, `POST /live/react`, `PUT /admin/live/session`, `POST /admin/live/highlight` (Produto ou Achadinho), `POST /admin/live/clear-highlight`, `POST /admin/live/premiere/start`, `GET/POST/PUT/DELETE /admin/live/storyboard*` |
+| **Achadinhos (Curadoria)** | `GET /achadinhos`, `GET /achadinhos/:codeOrId/go?source=LIVE\|PAGE` (redirecionamento + clique anônimo), `POST /achadinhos/:id/click`, `GET/POST/PUT/DELETE /admin/achadinhos*`, `POST /admin/achadinhos/fetch-metadata` |
 | **Narração por Voz (WebRTC)** | `GET /live/voice/state`, `POST /live/voice/join`, `GET /live/voice/listener-stream`, `POST /live/voice/signal`, `POST /live/voice/leave`, `POST /admin/live/voice/start`, `POST /admin/live/voice/sync`, `POST /admin/live/voice/signal`, `POST /admin/live/voice/stop`, `GET /admin/live/voice/host-stream` |
 | **Importação em Lote** | `POST /admin/products/bulk-import`, `DELETE /admin/products/bulk-cleanup-demo` |
 | **Auditoria de Preços** | `GET/PUT /admin/pricing-audit/policy`, `POST /admin/pricing-audit/run`, `POST /admin/pricing-audit/auto-fix`, `GET /admin/pricing-audit/runs` |

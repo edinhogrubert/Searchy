@@ -1,7 +1,14 @@
 import React from 'react';
 import { Store, LayoutGrid, Sparkles, ShoppingBag, User } from 'lucide-react';
 
-export type MobileTab = 'store' | 'categories' | 'live' | 'trends' | 'cart' | 'profile';
+export type MobileTab =
+  | 'store'
+  | 'categories'
+  | 'live'
+  | 'trends'
+  | 'achadinhos'
+  | 'cart'
+  | 'profile';
 
 interface MobileBottomNavProps {
   activeTab: MobileTab;

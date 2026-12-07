@@ -65,7 +65,7 @@ async function bootstrap() {
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`====================================================`);
-    console.log(`🚀 AURA | Moda D2C Monólito Modular em execução`);
+    console.log(`🚀 Searchy | Moda D2C & Live Commerce em execução`);
     console.log(`📍 URL: http://0.0.0.0:${PORT}`);
     console.log(`📦 Armazenamento Local: ${uploadsPath}`);
     console.log(`🌐 Ambiente: ${process.env.NODE_ENV || 'development'}`);

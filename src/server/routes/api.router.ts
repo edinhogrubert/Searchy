@@ -70,6 +70,12 @@ import {
   evaluateCheckoutPricingGuardTx,
   validateCartCouponInGuard,
 } from '../services/pricingGuard.service.ts';
+import {
+  AchadinhoRecord,
+  LiveHighlight,
+  LiveHighlightKind,
+} from '../../shared/domain/liveHighlight.ts';
+import { achadinhosRouter } from './achadinhos.router.ts';
 
 export const apiRouter = Router();
 
@@ -4132,7 +4138,50 @@ async function getEnrichedLiveSession() {
   let effectiveCustomPrice: number | null = null;
   let effectivePinnedMessage = session.pinnedMessage || '';
 
-  if (playbackMode === 'SERVER_PREMIERE_AUTO' && rawStoryboard.length > 0) {
+  let activeAchadinhoRecord: AchadinhoRecord | null = null;
+  const isManualAchadinhoActive =
+    playbackMode === 'LIVE_MANUAL' &&
+    session.activeHighlightType === 'ACHADINHO' &&
+    Boolean(session.activeAchadinhoId);
+
+  if (isManualAchadinhoActive && session.activeAchadinhoId) {
+    const [achRow] = await db
+      .select()
+      .from(schema.achadinhos)
+      .where(
+        and(
+          eq(schema.achadinhos.id, session.activeAchadinhoId),
+          eq(schema.achadinhos.isActive, true)
+        )
+      )
+      .limit(1);
+
+    if (achRow) {
+      activeAchadinhoRecord = {
+        id: achRow.id,
+        code: achRow.code,
+        title: achRow.title,
+        description: achRow.description,
+        categoryTag: achRow.categoryTag,
+        imageUrl: achRow.imageUrl,
+        priceLabel: achRow.priceLabel,
+        sourceLabel: achRow.sourceLabel,
+        couponCode: achRow.couponCode,
+        destinationType: achRow.destinationType,
+        destinationUrl: achRow.destinationUrl,
+        clickCount: achRow.clickCount,
+        liveClickCount: achRow.liveClickCount,
+        pageClickCount: achRow.pageClickCount,
+        isPublished: achRow.isPublished,
+        isActive: achRow.isActive,
+        createdAt: achRow.createdAt.toISOString(),
+        updatedAt: achRow.updatedAt.toISOString(),
+      };
+      effectiveProductId = null;
+      effectiveVariantId = null;
+      effectiveSceneId = null;
+    }
+  } else if (playbackMode === 'SERVER_PREMIERE_AUTO' && rawStoryboard.length > 0) {
     const matched = resolveSceneForElapsedSeconds(rawStoryboard, serverElapsedSeconds);
     if (matched) {
       effectiveSceneId = matched.id;
@@ -4162,13 +4211,36 @@ async function getEnrichedLiveSession() {
 
   const batchMap = await enrichLiveCatalogBatch(productIdsNeeded);
 
-  const activeProduct = effectiveProductId
-    ? buildLiveProductPayload(
-        batchMap.get(effectiveProductId),
-        effectiveDiscount,
-        effectiveCustomPrice
-      )
+  const activeProduct =
+    !activeAchadinhoRecord && effectiveProductId
+      ? buildLiveProductPayload(
+          batchMap.get(effectiveProductId),
+          effectiveDiscount,
+          effectiveCustomPrice
+        )
+      : null;
+
+  const highlightedAtIso = session.highlightedAt
+    ? new Date(session.highlightedAt).toISOString()
     : null;
+
+  let resolvedHighlightType: LiveHighlightKind = 'NONE';
+  let activeHighlight: LiveHighlight | null = null;
+  if (activeAchadinhoRecord) {
+    resolvedHighlightType = 'ACHADINHO';
+    activeHighlight = {
+      type: 'ACHADINHO',
+      achadinho: activeAchadinhoRecord,
+      highlightedAt: highlightedAtIso,
+    };
+  } else if (activeProduct) {
+    resolvedHighlightType = 'PRODUCT';
+    activeHighlight = {
+      type: 'LOCAL_PRODUCT',
+      productId: activeProduct.id,
+      highlightedAt: highlightedAtIso,
+    };
+  }
 
   const enrichedStoryboard: LiveStoryboardEnrichedScene[] = rawStoryboard
     .map((scene) => {
@@ -4210,9 +4282,11 @@ async function getEnrichedLiveSession() {
   return {
     ...session,
     playbackMode,
+    activeHighlightType: resolvedHighlightType,
     activeSceneId: effectiveSceneId,
-    activeProductId: effectiveProductId,
-    activeVariantId: effectiveVariantId,
+    activeProductId: activeProduct ? effectiveProductId : null,
+    activeAchadinhoId: activeAchadinhoRecord ? activeAchadinhoRecord.id : null,
+    activeVariantId: activeProduct ? effectiveVariantId : null,
     flashDiscountPercent: activeProduct?.discountPercent ?? effectiveDiscount,
     pinnedMessage: effectivePinnedMessage,
     storyboard: rawStoryboard,
@@ -4221,27 +4295,92 @@ async function getEnrichedLiveSession() {
     serverElapsedSeconds,
     youtubeVideoId: extractYoutubeId(session.youtubeUrl || session.youtubeVideoId),
     activeProduct,
+    activeHighlight,
     voiceNarration: liveVoiceSignaling.getPublicState(),
     chatMessages: chatRows.reverse(),
   };
 }
 
 let lastPremiereSceneBroadcastKey: string | null = null;
+let cachedPublicSseFrame: string | null = null;
+let cachedPublicSseAt = 0;
+let lastBroadcastedSseFrame: string | null = null;
+let broadcastInFlight: Promise<void> | null = null;
+let broadcastPending = false;
 
-async function broadcastLiveUpdate() {
+function buildPublicLiveSseFrame(
+  payload: Awaited<ReturnType<typeof getEnrichedLiveSession>>
+): string {
+  if (!payload) return '';
+  // Remove campos administrativos/internos (respostas rápidas e notas privadas da apresentadora) do stream público SSE
+  const sanitizedStoryboard = Array.isArray(payload.storyboard)
+    ? payload.storyboard.map(({ hostNote: _hn, ...rest }) => rest)
+    : [];
+  const sanitizedEnriched = Array.isArray(payload.enrichedStoryboard)
+    ? payload.enrichedStoryboard.map(({ hostNote: _hn, ...rest }) => rest)
+    : [];
+  const { quickReplies: _qr, ...publicPayload } = payload;
+  return `data: ${JSON.stringify({
+    ...publicPayload,
+    storyboard: sanitizedStoryboard,
+    enrichedStoryboard: sanitizedEnriched,
+  })}\n\n`;
+}
+
+let broadcastForceNext = false;
+
+async function runBroadcastLiveUpdateOnce(forceSend = false) {
+  if (liveSseClients.length === 0) {
+    cachedPublicSseFrame = null;
+    cachedPublicSseAt = 0;
+    lastBroadcastedSseFrame = null;
+    return;
+  }
+
   const payload = await getEnrichedLiveSession();
   if (!payload) return;
-  lastPremiereSceneBroadcastKey = `${payload.playbackMode}:${payload.activeSceneId || ''}:${payload.activeProductId || ''}`;
-  const data = `data: ${JSON.stringify(payload)}\n\n`;
+  lastPremiereSceneBroadcastKey = `${payload.playbackMode}:${payload.activeHighlightType}:${payload.activeSceneId || ''}:${payload.activeProductId || ''}:${payload.activeAchadinhoId || ''}`;
+  const frame = buildPublicLiveSseFrame(payload);
+  cachedPublicSseFrame = frame;
+  cachedPublicSseAt = Date.now();
+
+  if (!forceSend && frame === lastBroadcastedSseFrame) return;
+  lastBroadcastedSseFrame = frame;
 
   for (let i = liveSseClients.length - 1; i >= 0; i--) {
     const client = liveSseClients[i];
     try {
-      client.write(data);
+      client.write(frame);
     } catch {
       liveSseClients.splice(i, 1);
     }
   }
+}
+
+async function broadcastLiveUpdate(forceSend = false) {
+  if (forceSend) broadcastForceNext = true;
+  if (broadcastInFlight) {
+    broadcastPending = true;
+    return broadcastInFlight;
+  }
+
+  broadcastInFlight = (async () => {
+    try {
+      const initialForce = broadcastForceNext;
+      broadcastForceNext = false;
+      await runBroadcastLiveUpdateOnce(initialForce);
+      while (broadcastPending) {
+        broadcastPending = false;
+        const nextForce = broadcastForceNext;
+        broadcastForceNext = false;
+        await runBroadcastLiveUpdateOnce(nextForce);
+      }
+    } finally {
+      broadcastInFlight = null;
+    }
+  })();
+
+  return broadcastInFlight;
 }
 
 liveVoiceSignaling.setOnStateChange(() => {
@@ -4274,7 +4413,7 @@ setInterval(async () => {
       Math.floor((Date.now() - new Date(row.timelineStartedAt).getTime()) / 1000)
     );
     const matched = resolveSceneForElapsedSeconds(storyboard, elapsed);
-    const nextKey = `SERVER_PREMIERE_AUTO:${matched?.id || ''}:${matched?.productId || ''}`;
+    const nextKey = `SERVER_PREMIERE_AUTO:PRODUCT:${matched?.id || ''}:${matched?.productId || ''}:`;
 
     if (nextKey !== lastPremiereSceneBroadcastKey) {
       await broadcastLiveUpdate();
@@ -4347,11 +4486,12 @@ apiRouter.get(
       .set({ viewerCount: sql`${schema.liveSessions.viewerCount} + 1` })
       .where(eq(schema.liveSessions.id, 'live-main-1'));
 
-    const payload = await getEnrichedLiveSession();
-    if (payload) {
-      res.write(`data: ${JSON.stringify(payload)}\n\n`);
+    let wroteInitial = false;
+    if (cachedPublicSseFrame && Date.now() - cachedPublicSseAt < 1500) {
+      res.write(cachedPublicSseFrame);
+      wroteInitial = true;
     }
-    broadcastLiveUpdate().catch(() => {});
+    broadcastLiveUpdate(!wroteInitial).catch(() => {});
 
     const heartbeatTimer = setInterval(() => {
       try {
@@ -4825,6 +4965,8 @@ apiRouter.post(
           current.playbackMode === 'SERVER_PREMIERE_AUTO'
             ? 'LIVE_MANUAL'
             : current.playbackMode,
+        activeHighlightType: 'PRODUCT',
+        activeAchadinhoId: null,
         activeSceneId: scene.id,
         activeProductId: scene.productId,
         activeVariantId: scene.variantId || null,
@@ -4876,6 +5018,8 @@ apiRouter.post(
       .update(schema.liveSessions)
       .set({
         playbackMode: 'LIVE_MANUAL',
+        activeHighlightType: 'PRODUCT',
+        activeAchadinhoId: null,
         activeSceneId: nextScene.id,
         activeProductId: nextScene.productId,
         activeVariantId: nextScene.variantId || null,
@@ -5041,7 +5185,108 @@ apiRouter.post(
   '/admin/live/highlight',
   requireRole('OWNER', 'EDITOR', 'OPERATOR'),
   asyncHandler(async (req, res) => {
-    const { productId, variantId, flashDiscountPercent, pinnedMessage, sceneId } = req.body;
+    const {
+      type,
+      productId,
+      achadinhoId,
+      variantId,
+      flashDiscountPercent,
+      pinnedMessage,
+      sceneId,
+      announceInChat = false,
+      chatMessageOverride,
+    } = req.body || {};
+
+    const resolvedKind =
+      type === 'ACHADINHO' || (!productId && Boolean(achadinhoId))
+        ? 'ACHADINHO'
+        : 'LOCAL_PRODUCT';
+
+    const [current] = await db
+      .select()
+      .from(schema.liveSessions)
+      .where(eq(schema.liveSessions.id, 'live-main-1'))
+      .limit(1);
+
+    if (resolvedKind === 'ACHADINHO') {
+      const cleanAchId = String(achadinhoId || '').trim();
+      if (!cleanAchId) {
+        return sendError(res, AppError.validation('Informe o achadinhoId para destacar.'));
+      }
+
+      const [achadinho] = await db
+        .select()
+        .from(schema.achadinhos)
+        .where(and(eq(schema.achadinhos.id, cleanAchId), eq(schema.achadinhos.isActive, true)))
+        .limit(1);
+      if (!achadinho) {
+        return sendError(res, AppError.notFound('Achadinho', cleanAchId));
+      }
+
+      const switchedToManual =
+        current?.playbackMode !== undefined && current.playbackMode !== 'LIVE_MANUAL';
+
+      await db
+        .update(schema.liveSessions)
+        .set({
+          playbackMode: 'LIVE_MANUAL',
+          activeHighlightType: 'ACHADINHO',
+          activeAchadinhoId: achadinho.id,
+          activeProductId: null,
+          activeVariantId: null,
+          activeSceneId: null,
+          pinnedMessage:
+            pinnedMessage !== undefined
+              ? String(pinnedMessage)
+              : `ACHADINHO #${achadinho.code} NO AR · ${achadinho.title} (${achadinho.sourceLabel})`,
+          highlightedAt: new Date(),
+          updatedAt: new Date(),
+        })
+        .where(eq(schema.liveSessions.id, 'live-main-1'));
+
+      if (announceInChat) {
+        const couponPart = achadinho.couponCode ? ` | Cupom: ${achadinho.couponCode}` : '';
+        const pricePart = achadinho.priceLabel ? ` (Ref. ${achadinho.priceLabel})` : '';
+        const autoMsg =
+          typeof chatMessageOverride === 'string' && chatMessageOverride.trim()
+            ? chatMessageOverride.trim().slice(0, 320)
+            : `Achadinho #${achadinho.code} no ar: ${achadinho.title}${pricePart} — vendido por ${achadinho.sourceLabel}${couponPart}. Toque no card ao lado ou busque #${achadinho.code} em /achadinhos.`;
+
+        await db.insert(schema.liveChatMessages).values({
+          id: `msg-${crypto.randomUUID().slice(0, 8)}`,
+          sessionId: 'live-main-1',
+          userName: req.authUser?.name || 'Apresentador Searchy',
+          message: autoMsg,
+          isHost: true,
+          createdAt: new Date(),
+        });
+      }
+
+      await recordAuditEntry(
+        db,
+        req.authUser!.id,
+        'LIVE_ACHADINHO_HIGHLIGHTED',
+        'LiveSession',
+        'live-main-1',
+        {
+          activeHighlightType: current?.activeHighlightType || 'NONE',
+          activeProductId: current?.activeProductId || null,
+          activeAchadinhoId: current?.activeAchadinhoId || null,
+        },
+        {
+          activeHighlightType: 'ACHADINHO',
+          activeAchadinhoId: achadinho.id,
+          code: achadinho.code,
+          switchedToManual,
+        },
+        req.ip
+      );
+
+      await broadcastLiveUpdate();
+      const enriched = await getEnrichedLiveSession();
+      return sendSuccess(res, enriched, 200, { switchedToManual });
+    }
+
     if (!productId) {
       return sendError(res, AppError.validation('Informe o productId para destacar.'));
     }
@@ -5055,12 +5300,6 @@ apiRouter.post(
       return sendError(res, AppError.notFound('Produto', productId));
     }
 
-    const [current] = await db
-      .select()
-      .from(schema.liveSessions)
-      .where(eq(schema.liveSessions.id, 'live-main-1'))
-      .limit(1);
-
     const discount =
       flashDiscountPercent !== undefined
         ? Math.min(90, Math.max(0, Number(flashDiscountPercent)))
@@ -5073,6 +5312,8 @@ apiRouter.post(
           current?.playbackMode === 'SERVER_PREMIERE_AUTO'
             ? 'LIVE_MANUAL'
             : current?.playbackMode || 'LIVE_MANUAL',
+        activeHighlightType: 'PRODUCT',
+        activeAchadinhoId: null,
         activeSceneId: sceneId || null,
         activeProductId: productId,
         activeVariantId: variantId || null,
@@ -5086,14 +5327,37 @@ apiRouter.post(
       })
       .where(eq(schema.liveSessions.id, 'live-main-1'));
 
+    if (announceInChat) {
+      const autoMsg =
+        typeof chatMessageOverride === 'string' && chatMessageOverride.trim()
+          ? chatMessageOverride.trim().slice(0, 320)
+          : `Oferta no ar: ${product.name} com ${discount}% OFF exclusivo na live! Selecione seu tamanho ao lado para garantir o seu.`;
+      await db.insert(schema.liveChatMessages).values({
+        id: `msg-${crypto.randomUUID().slice(0, 8)}`,
+        sessionId: 'live-main-1',
+        userName: req.authUser?.name || 'Apresentador Searchy',
+        message: autoMsg,
+        isHost: true,
+        createdAt: new Date(),
+      });
+    }
+
     await recordAuditEntry(
       db,
       req.authUser!.id,
       'LIVE_PRODUCT_HIGHLIGHTED',
       'LiveSession',
       'live-main-1',
-      { activeProductId: current?.activeProductId || null },
-      { activeProductId: productId, flashDiscountPercent: discount },
+      {
+        activeHighlightType: current?.activeHighlightType || 'NONE',
+        activeProductId: current?.activeProductId || null,
+        activeAchadinhoId: current?.activeAchadinhoId || null,
+      },
+      {
+        activeHighlightType: 'PRODUCT',
+        activeProductId: productId,
+        flashDiscountPercent: discount,
+      },
       req.ip
     );
 
@@ -5105,17 +5369,40 @@ apiRouter.post(
 apiRouter.post(
   '/admin/live/clear-highlight',
   requireRole('OWNER', 'EDITOR', 'OPERATOR'),
-  asyncHandler(async (_req, res) => {
+  asyncHandler(async (req, res) => {
+    const [current] = await db
+      .select()
+      .from(schema.liveSessions)
+      .where(eq(schema.liveSessions.id, 'live-main-1'))
+      .limit(1);
+
     await db
       .update(schema.liveSessions)
       .set({
+        activeHighlightType: 'NONE',
         activeSceneId: null,
         activeProductId: null,
+        activeAchadinhoId: null,
         activeVariantId: null,
         highlightedAt: null,
         updatedAt: new Date(),
       })
       .where(eq(schema.liveSessions.id, 'live-main-1'));
+
+    await recordAuditEntry(
+      db,
+      req.authUser!.id,
+      'LIVE_HIGHLIGHT_CLEARED',
+      'LiveSession',
+      'live-main-1',
+      {
+        activeHighlightType: current?.activeHighlightType || 'NONE',
+        activeProductId: current?.activeProductId || null,
+        activeAchadinhoId: current?.activeAchadinhoId || null,
+      },
+      { activeHighlightType: 'NONE' },
+      req.ip
+    );
 
     await broadcastLiveUpdate();
     return sendSuccess(res, await getEnrichedLiveSession());
@@ -5136,6 +5423,7 @@ const studioComponentSchema = z.object({
     'releases',
     'lookbook',
     'live_commerce',
+    'achadinhos_showcase',
     'catalog_grid',
     'editorial_story',
   ]),
@@ -6844,6 +7132,8 @@ apiRouter.patch(
     return sendSuccess(res, { ...saved.updated, preAudit: saved.preAudit });
   })
 );
+
+apiRouter.use(achadinhosRouter);
 
 
 

@@ -1,18 +1,14 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   ArrowLeft,
-  Tv,
   Heart,
   Flame,
   ShoppingBag,
   Sparkles,
   Send,
   Users,
-  ShieldCheck,
   Check,
-  Zap,
   Share2,
-  ChevronRight,
   Play,
   Pause,
   Volume2,
@@ -27,9 +23,7 @@ import {
   Settings,
   X,
   Trash2,
-  MessageCircle,
   Clock,
-  Copy,
 } from 'lucide-react';
 import { LiveActiveProduct, LiveSessionData, CartItem, StoreSettings } from '../types.ts';
 import { useAuth } from '../context/AuthContext.tsx';
@@ -40,6 +34,7 @@ import {
   resolveSceneForElapsedSeconds,
 } from '../../shared/domain/liveStoryboard.ts';
 import { LiveVoiceListenerBar } from './LiveVoiceListenerBar.tsx';
+import { LiveHighlightContainer } from './live/LiveHighlightContainer.tsx';
 
 interface LiveCommerceViewProps {
   onClose: () => void;
@@ -86,7 +81,7 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
   deepLinkedProductSlug,
   deepLinkedSceneId,
 }) => {
-  const { isStaff, authFetch, login } = useAuth();
+  const { isStaff, authFetch } = useAuth();
 
   const [liveData, setLiveData] = useState<LiveSessionData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -118,11 +113,8 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
   const volumeRef = useRef<number>(100);
   const isMutedRef = useRef<boolean>(false);
 
-  // Painel Rápido de Configuração do Link Ao Vivo (para o Admin direto na tela da Live)
+  // Painel Rápido de Configuração do Link Ao Vivo (visível somente para equipe autenticada)
   const [showConfigModal, setShowConfigModal] = useState(false);
-  const [adminEmail, setAdminEmail] = useState('');
-  const [adminPassword, setAdminPassword] = useState('');
-  const [adminAuthError, setAdminAuthError] = useState('');
   const [configUrlInput, setConfigUrlInput] = useState('');
   const [configTitleInput, setConfigTitleInput] = useState('');
   const [configPinnedInput, setConfigPinnedInput] = useState('');
@@ -511,14 +503,11 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
     setIsFullscreen(true);
   };
 
-  const handleQuickAdminLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setAdminAuthError('');
-    const res = await login(adminEmail, adminPassword);
-    if (!res.ok) {
-      setAdminAuthError(res.error || 'Credenciais inválidas.');
+  useEffect(() => {
+    if (!isStaff && showConfigModal) {
+      setShowConfigModal(false);
     }
-  };
+  }, [isStaff, showConfigModal]);
 
   const handleSaveQuickLiveConfig = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -613,15 +602,23 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
     setTimeout(() => setCopiedLink(false), 2500);
   };
 
+  const activeAchadinho =
+    liveData?.activeHighlight?.type === 'ACHADINHO'
+      ? liveData.activeHighlight.achadinho
+      : null;
+
   const storyboardScenes = liveData?.enrichedStoryboard || [];
   const isVideoTimeAuto =
-    liveData?.playbackMode === 'VIDEO_TIME_AUTO' && storyboardScenes.length > 0;
+    liveData?.playbackMode === 'VIDEO_TIME_AUTO' &&
+    storyboardScenes.length > 0 &&
+    !activeAchadinho;
 
   const matchedVideoScene = isVideoTimeAuto
     ? resolveSceneForElapsedSeconds(storyboardScenes, videoCurrentTime)
     : storyboardScenes.find((s) => s.id === liveData?.activeSceneId) || null;
 
   const activeProduct: LiveActiveProduct | null = (() => {
+    if (activeAchadinho) return null;
     if (isVideoTimeAuto) {
       if (!matchedVideoScene) return null;
       const savingsCents = Math.max(
@@ -807,15 +804,17 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
         </div>
 
         <div className="flex items-center gap-2 sm:gap-3">
-          <button
-            type="button"
-            onClick={() => setShowConfigModal((prev) => !prev)}
-            className="px-2.5 py-1 bg-zinc-800 hover:bg-rose-600 text-zinc-200 hover:text-white border border-zinc-700 rounded-xs text-[11px] font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
-            title="Configurar link do YouTube / OBS da transmissão"
-          >
-            <Settings className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Configurar Link Ao Vivo</span>
-          </button>
+          {isStaff && (
+            <button
+              type="button"
+              onClick={() => setShowConfigModal((prev) => !prev)}
+              className="px-2.5 py-1 bg-zinc-800 hover:bg-rose-600 text-zinc-200 hover:text-white border border-zinc-700 rounded-xs text-[11px] font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+              title="Configurar link do YouTube / OBS da transmissão"
+            >
+              <Settings className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Configurar Link Ao Vivo</span>
+            </button>
+          )}
 
           <div
             className="hidden md:flex items-center gap-1.5 px-2 py-1 rounded-xs text-[11px] font-mono border border-zinc-800 bg-zinc-900/80"
@@ -871,8 +870,8 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
         </div>
       </header>
 
-      {/* Gaveta Rápida para o Administrador Colar o Link do OBS / YouTube Direto na Live */}
-      {showConfigModal && (
+      {/* Gaveta Rápida para a Equipe Colar o Link do OBS / YouTube Direto na Live */}
+      {isStaff && showConfigModal && (
         <div className="bg-zinc-900 border-b-2 border-rose-600 px-4 py-4 shadow-2xl">
           <div className="max-w-4xl mx-auto">
             <div className="flex items-center justify-between pb-3 mb-3 border-b border-zinc-800">
@@ -891,47 +890,7 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
               </button>
             </div>
 
-            {!isStaff ? (
-              <form
-                onSubmit={handleQuickAdminLogin}
-                className="flex flex-col sm:flex-row items-stretch sm:items-end gap-3"
-              >
-                <div className="flex-1">
-                  <label className="block text-[11px] text-zinc-400 mb-1">
-                    E-mail do Administrador (para liberar edição do link):
-                  </label>
-                  <input
-                    type="email"
-                    required
-                    value={adminEmail}
-                    onChange={(e) => setAdminEmail(e.target.value)}
-                    placeholder="Seu e-mail de proprietário/admin"
-                    className="w-full px-3 py-2 text-xs bg-zinc-950 border border-zinc-700 rounded-xs text-white"
-                  />
-                </div>
-                <div className="flex-1">
-                  <label className="block text-[11px] text-zinc-400 mb-1">Senha:</label>
-                  <input
-                    type="password"
-                    required
-                    value={adminPassword}
-                    onChange={(e) => setAdminPassword(e.target.value)}
-                    placeholder="Sua senha"
-                    className="w-full px-3 py-2 text-xs bg-zinc-950 border border-zinc-700 rounded-xs text-white"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  className="px-4 py-2 bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold uppercase rounded-xs cursor-pointer"
-                >
-                  Entrar como Admin
-                </button>
-                {adminAuthError && (
-                  <p className="text-xs text-rose-400 font-bold">{adminAuthError}</p>
-                )}
-              </form>
-            ) : (
-              <form onSubmit={handleSaveQuickLiveConfig} className="space-y-3">
+            <form onSubmit={handleSaveQuickLiveConfig} className="space-y-3">
                 <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
                   <div className="md:col-span-6">
                     <label className="block text-[11px] font-bold text-zinc-300 mb-1">
@@ -1007,8 +966,7 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
                     </button>
                   </div>
                 </div>
-              </form>
-            )}
+            </form>
           </div>
         </div>
       )}
@@ -1134,13 +1092,20 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
                 ))}
               </div>
 
-              {/* Badge Superior de Oferta Ativa */}
-              {activeProduct && (
-                <div className="absolute top-3 left-3 z-20 bg-black/80 backdrop-blur-md px-2.5 py-1 rounded-xs border border-rose-500/50 flex items-center gap-1.5 text-[11px] font-bold text-rose-400 pointer-events-none">
-                  <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping" />
-                  <span>OFERTA ATIVA: {activeProduct.name}</span>
+              {/* Badge Superior de Destaque Ativo */}
+              {activeAchadinho ? (
+                <div className="absolute top-3 left-3 z-20 bg-black/85 backdrop-blur-md px-2.5 py-1 rounded-xs border border-amber-400/50 flex items-center gap-1.5 text-[11px] font-bold text-amber-300 pointer-events-none max-w-[85%]">
+                  <span className="w-2 h-2 rounded-full bg-amber-400 animate-ping shrink-0" />
+                  <span className="truncate">
+                    ACHADINHO #{activeAchadinho.code}: {activeAchadinho.title}
+                  </span>
                 </div>
-              )}
+              ) : activeProduct ? (
+                <div className="absolute top-3 left-3 z-20 bg-black/80 backdrop-blur-md px-2.5 py-1 rounded-xs border border-rose-500/50 flex items-center gap-1.5 text-[11px] font-bold text-rose-400 pointer-events-none max-w-[85%]">
+                  <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping shrink-0" />
+                  <span className="truncate">OFERTA ATIVA: {activeProduct.name}</span>
+                </div>
+              ) : null}
             </div>
 
             {/* Barra de Controles Proprietários Searchy (100% Nossa Interface) */}
@@ -1374,178 +1339,21 @@ export const LiveCommerceView: React.FC<LiveCommerceViewProps> = ({
               : 'lg:col-span-5 flex flex-col gap-4'
           }
         >
-          {loading ? (
-            <div className="bg-zinc-900/80 border border-zinc-800 p-6 text-center rounded-xs text-zinc-400">
-              <div className="w-6 h-6 border-2 border-rose-500 border-t-transparent animate-spin rounded-full mx-auto mb-2" />
-              <p className="text-xs font-mono">Sincronizando transmissão...</p>
-            </div>
-          ) : activeProduct ? (
-            <div className="bg-zinc-900 border-2 border-rose-500 rounded-xs p-3.5 sm:p-4 shadow-2xl relative overflow-hidden transition-all duration-300 shrink-0">
-              <div className="flex items-center justify-between mb-3 border-b border-zinc-800 pb-2.5">
-                <div className="flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping" />
-                  <span className="text-xs font-black uppercase tracking-wider text-rose-400">
-                    OFERTA NO AR AGORA
-                  </span>
-                </div>
-                {activeProduct.discountPercent > 0 && (
-                  <span className="px-2 py-0.5 bg-rose-600 text-white text-[11px] font-black uppercase rounded-xs">
-                    {activeProduct.discountPercent}% OFF NA LIVE
-                  </span>
-                )}
-              </div>
-
-              <div className="flex gap-3 sm:gap-4">
-                <img
-                  src={activeProduct.primaryImage}
-                  alt={activeProduct.name}
-                  className="w-20 h-28 sm:w-28 sm:h-36 object-cover rounded-xs border border-zinc-700 bg-zinc-800 shrink-0 cursor-pointer"
-                  onClick={() => handleOpenProductFromLive(activeProduct.slug)}
-                />
-                <div className="flex-1 flex flex-col justify-between">
-                  <div>
-                    <span className="text-[10px] text-zinc-400 uppercase tracking-widest font-mono">
-                      {activeProduct.categoryName}
-                    </span>
-                    <h3
-                      className="font-bold text-sm sm:text-base text-zinc-100 leading-tight cursor-pointer hover:text-rose-400 transition-colors"
-                      onClick={() => handleOpenProductFromLive(activeProduct.slug)}
-                    >
-                      {activeProduct.name}
-                    </h3>
-
-                    <div className="mt-2 flex items-baseline gap-2">
-                      <span className="text-lg sm:text-xl font-black text-rose-400 font-mono">
-                        {activeProduct.livePriceFormatted}
-                      </span>
-                      {activeProduct.originalPriceCents > activeProduct.livePriceCents && (
-                        <span className="text-xs text-zinc-500 line-through font-mono">
-                          {activeProduct.originalPriceFormatted}
-                        </span>
-                      )}
-                    </div>
-                    {activeProduct.savingsCents > 0 && (
-                      <span className="text-[11px] text-emerald-400 font-medium block mt-0.5">
-                        Você economiza {activeProduct.savingsFormatted} nesta live!
-                      </span>
-                    )}
-                  </div>
-
-                  <button
-                    onClick={() => handleOpenProductFromLive(activeProduct.slug)}
-                    className="text-[11px] text-zinc-400 hover:text-zinc-200 underline mt-1 flex items-center gap-1 cursor-pointer"
-                  >
-                    <span>Ver fotos e tabela de medidas</span>
-                    <ChevronRight className="w-3 h-3" />
-                  </button>
-                </div>
-              </div>
-
-              {activeProduct.variants.length > 0 && (
-                <div className="mt-3.5 pt-3 border-t border-zinc-800">
-                  <div className="flex justify-between items-center text-xs mb-1.5">
-                    <span className="text-zinc-300 font-medium">Selecione seu Tamanho:</span>
-                    {selectedVariant && (
-                      <span className="text-zinc-400 text-[11px] font-mono">
-                        Estoque:{' '}
-                        <strong className="text-emerald-400">
-                          {selectedVariant.availableStock} un.
-                        </strong>
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {activeProduct.variants.map((v) => (
-                      <button
-                        key={v.id}
-                        onClick={() => setSelectedVariantId(v.id)}
-                        disabled={!v.isAvailable}
-                        className={`px-3 py-1.5 text-xs font-bold rounded-xs border transition-all cursor-pointer ${
-                          selectedVariantId === v.id
-                            ? 'bg-rose-600 border-rose-500 text-white shadow-md'
-                            : v.isAvailable
-                            ? 'bg-zinc-800 border-zinc-700 text-zinc-200 hover:bg-zinc-700'
-                            : 'bg-zinc-900 border-zinc-800 text-zinc-600 line-through cursor-not-allowed'
-                        }`}
-                      >
-                        {v.size} {v.colorName ? `(${v.colorName.slice(0, 10)})` : ''}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              <div className="mt-4 grid grid-cols-2 gap-2">
-                <button
-                  onClick={handleAddToCartLive}
-                  className="py-2.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-100 border border-zinc-700 text-xs font-bold uppercase tracking-wider rounded-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
-                >
-                  {addedSuccess ? (
-                    <>
-                      <Check className="w-4 h-4 text-emerald-400" />
-                      <span className="text-emerald-400">Adicionado!</span>
-                    </>
-                  ) : (
-                    <>
-                      <ShoppingBag className="w-4 h-4" />
-                      <span>+ Sacola</span>
-                    </>
-                  )}
-                </button>
-
-                <button
-                  onClick={handleBuyNowLive}
-                  className="py-2.5 bg-rose-600 hover:bg-rose-500 text-white text-xs font-black uppercase tracking-wider rounded-xs transition-all flex items-center justify-center gap-1.5 shadow-lg shadow-rose-900/30 cursor-pointer"
-                >
-                  <Zap className="w-4 h-4 fill-white" />
-                  <span>Comprar Agora</span>
-                </button>
-              </div>
-
-              <div className="mt-2.5 flex items-center justify-between gap-2 text-[10px] text-zinc-400">
-                <div className="flex items-center gap-1.5">
-                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                  <span>Compra protegida • Estoque real</span>
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={handleCopyProductDirectLink}
-                    className="px-2 py-1 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 rounded-xs flex items-center gap-1 cursor-pointer"
-                    title="Copiar link direto desta peça na live"
-                  >
-                    {copiedProductLink ? (
-                      <Check className="w-3 h-3 text-emerald-400" />
-                    ) : (
-                      <Copy className="w-3 h-3" />
-                    )}
-                    <span>{copiedProductLink ? 'Copiado!' : 'Link Direct'}</span>
-                  </button>
-                  {whatsappDirectHref && (
-                    <a
-                      href={whatsappDirectHref}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="px-2 py-1 bg-emerald-700 hover:bg-emerald-600 text-white rounded-xs flex items-center gap-1 font-bold"
-                    >
-                      <MessageCircle className="w-3 h-3" />
-                      <span>WhatsApp</span>
-                    </a>
-                  )}
-                </div>
-              </div>
-            </div>
-          ) : (
-            <div className="bg-zinc-900/80 border border-zinc-800 p-6 text-center rounded-xs text-zinc-400">
-              <Tv className="w-10 h-10 mx-auto mb-2 text-zinc-600 animate-pulse" />
-              <p className="text-xs font-bold text-zinc-200">
-                Aguardando próximo produto no ar...
-              </p>
-              <p className="text-[11px] text-zinc-500 mt-1">
-                A apresentadora exibirá as peças e ofertas relâmpago a qualquer momento!
-              </p>
-            </div>
-          )}
+          <LiveHighlightContainer
+            loading={loading}
+            activeAchadinho={activeAchadinho}
+            activeProduct={activeProduct}
+            selectedVariantId={selectedVariantId}
+            selectedVariant={selectedVariant}
+            onSelectVariant={setSelectedVariantId}
+            onOpenProduct={handleOpenProductFromLive}
+            onAddToCart={handleAddToCartLive}
+            onBuyNow={handleBuyNowLive}
+            addedSuccess={addedSuccess}
+            copiedProductLink={copiedProductLink}
+            onCopyProductDirectLink={handleCopyProductDirectLink}
+            whatsappDirectHref={whatsappDirectHref || null}
+          />
 
           <div
             className={`bg-zinc-900 border border-zinc-800 rounded-xs flex flex-col shadow-md ${

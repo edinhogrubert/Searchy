@@ -10,6 +10,7 @@ import {
   Gauge,
   Sliders,
   AlertTriangle,
+  ShieldCheck,
 } from 'lucide-react';
 import type { EmbeddingCoverageStats } from '../types.ts';
 import {
@@ -104,6 +105,41 @@ export const EmbeddingAdminPanel: React.FC<EmbeddingAdminPanelProps> = ({
       }
     } catch {
       showNotification('Erro de comunicação ao salvar configurações IA.', 'error');
+    } finally {
+      setSavingConfig(false);
+    }
+  };
+
+  const handleApplyZeroCostPreset = async () => {
+    if (!canEditCatalog || savingConfig) return;
+    setSavingConfig(true);
+    try {
+      const safePreset: Partial<EmbeddingConfig> = {
+        ...draft,
+        outputDimensionality: 768,
+        dailyRequestSoftLimit: 250,
+        queryCacheTtlMinutes: 120,
+        reindexDelayMs: 400,
+        fallbackBehavior: 'keyword_and_vectors',
+      };
+      const res = await authFetch('/api/v1/admin/embeddings/config', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(safePreset),
+      });
+      const json = await res.json();
+      if (json.success && json.data) {
+        setDraft(json.data.config);
+        showNotification(
+          'Modo ONG (Custo Zero Seguro) aplicado: teto de 250 req/dia, cache de 2h e fallback local ativo.'
+        );
+        await onRefreshData();
+        if (onStoreUpdated) onStoreUpdated();
+      } else {
+        showNotification(json.error?.message || 'Erro ao aplicar perfil seguro.', 'error');
+      }
+    } catch {
+      showNotification('Erro de conexão ao aplicar perfil seguro.', 'error');
     } finally {
       setSavingConfig(false);
     }
@@ -241,6 +277,32 @@ export const EmbeddingAdminPanel: React.FC<EmbeddingAdminPanelProps> = ({
                   ? 'Desativar Embeddings'
                   : 'Reativar Embeddings'}
             </span>
+          </button>
+        )}
+      </div>
+
+      {/* Guarda de Custo Zero (Free Tier · Modo ONG) */}
+      <div className="bg-emerald-50/70 border border-emerald-200 p-4 rounded-xs flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div className="space-y-1 text-xs text-emerald-950">
+          <p className="font-semibold flex items-center gap-1.5">
+            <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" />
+            <span>Proteção de Custo R$ 0,00 (Free Tier da Gemini API)</span>
+          </p>
+          <p className="text-emerald-900/90 leading-relaxed max-w-3xl">
+            A assinatura <strong>Gemini Pro</strong> (app/chat) é separada da <strong>Gemini API</strong>. Para garantir custo zero, mantenha sua chave no Free Tier <strong>sem ativar faturamento (cartão)</strong> no Google AI Studio. Quando o teto diário local (
+            <strong className="font-mono tabular-nums">{draft.dailyRequestSoftLimit} req/dia</strong>
+            ) ou a cota gratuita for atingida, a loja alterna automaticamente para a busca local por palavras-chave sem gerar cobrança.
+          </p>
+        </div>
+
+        {canEditCatalog && (
+          <button
+            type="button"
+            disabled={savingConfig}
+            onClick={handleApplyZeroCostPreset}
+            className="px-3.5 py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold rounded-xs cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50"
+          >
+            Aplicar Modo ONG (250/dia)
           </button>
         )}
       </div>

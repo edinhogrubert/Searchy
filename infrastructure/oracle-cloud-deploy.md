@@ -119,3 +119,24 @@ WEBRTC_TURN_CREDENTIAL=
 - Na vitrine pública, o botão **Gestão** permanece oculto para visitantes e clientes comuns; no topo da loja fica apenas o botão **Entrar** (e **Perfil** no celular).
 - Para gerenciar a loja, faça login com uma conta `OWNER`, `EDITOR` ou `OPERATOR` pelo botão **Entrar** (o botão **Gestão** aparece automaticamente após o login) ou acesse diretamente `https://seudominio/gestao`.
 - Em uma instalação zerada, o fluxo de primeiro acesso (`claim-owner`) permite criar a conta `OWNER` com senha forte sem nenhuma credencial hardcoded no código.
+
+---
+
+## 8. Checklist Modo ONG (Custo R$ 0,00/mês)
+
+Para garantir que toda a operação continue estritamente gratuita na Oracle Cloud Always Free + Google no-cost:
+
+1. **Oracle Cloud Always Free:** Mantenha a conta no plano *Always Free* (`VM.Standard.E2.1.Micro` ou `VM.Standard.A1.Flex` dentro da cota gratuita) e evite provisionar Load Balancer pago, Object Storage acima da cota ou banco gerenciado externo.
+2. **Gemini API Free Tier (sem cartão/faturamento):** Gere a `GEMINI_API_KEY` no Google AI Studio sem vincular conta de faturamento (*billing*). Em **Gestão → IA & Embeddings**, ative o botão **Aplicar Modo ONG (250/dia)** para manter a busca inteligente segura dentro do limite gratuito, com fallback lexical automático.
+3. **Live Commerce, Achadinhos e Cards Stories 100% Gratuitos:**
+   - Vídeo hospedado gratuitamente no YouTube + voz P2P via STUN gratuito.
+   - Stream SSE otimizado com cache e remoção de campos internos para poupar CPU/RAM na VM de 1 GB.
+   - Leitura opcional de links de Achadinhos com limite de concorrência (`2` simultâneas / `12` por minuto) e proteção SSRF; em produção, apenas URLs `https://` são aceitas.
+   - Gerador de cards `1080×1920` para Stories/WhatsApp roda 100% no navegador via Canvas (zero API externa).
+4. **Backup Off-site Gratuito (Google Drive + `rclone`):**
+   - Instale o `rclone` na VM (`sudo apt install -y rclone`), configure um remote gratuito no seu Google Drive (`rclone config`, nomeando por exemplo `gdrive`) e exporte no `crontab` do `backup.sh`:
+     ```bash
+     SEARCHY_RCLONE_REMOTE="gdrive:Backups/Searchy" sudo -E bash /opt/searchy/backup.sh
+     ```
+   - Assim `./data/searchy-pg` (produtos, pedidos, achadinhos e auditoria) e `./uploads` ficam protegidos fora da VM sem gastar nada.
+

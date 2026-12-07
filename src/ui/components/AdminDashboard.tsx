@@ -34,6 +34,7 @@ import {
   Activity,
   ShieldAlert,
   Upload,
+  Bookmark,
 } from 'lucide-react';
 import { formatBRL } from '../../shared/domain/money.ts';
 import {
@@ -52,6 +53,7 @@ import { UsageEstimatorPanel } from './UsageEstimatorPanel.tsx';
 import { LiveDirectorPanel } from './LiveDirectorPanel.tsx';
 import { PricingAuditPanel } from './PricingAuditPanel.tsx';
 import { BulkPhotoProductImporter } from './BulkPhotoProductImporter.tsx';
+import { AchadinhosLibraryManager } from './live/AchadinhosLibraryManager.tsx';
 
 interface AdminDashboardProps {
   onClose: () => void;
@@ -71,6 +73,7 @@ type AdminTab =
   | 'metrics'
   | 'media'
   | 'lookbook'
+  | 'achadinhos'
   | 'live'
   | 'team';
 type AdminSubView = null | 'product_form' | 'category_form' | 'coupon_form' | 'order_details';
@@ -1224,6 +1227,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onClose, onStore
                   <span>Lookbook</span>
                 </button>
               )}
+
+              <button
+                onClick={() => setActiveTab('achadinhos')}
+                className={`py-3 px-3 sm:px-4 text-xs font-bold border-b-2 flex items-center gap-2 whitespace-nowrap transition-colors cursor-pointer ${
+                  activeTab === 'achadinhos'
+                    ? 'border-[#A58B64] text-white bg-zinc-800/80 font-black'
+                    : 'border-transparent text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                <Bookmark className="w-4 h-4 text-[#A58B64]" />
+                <span>Achadinhos</span>
+              </button>
 
               <button
                 onClick={() => setActiveTab('live')}
@@ -3498,6 +3513,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onClose, onStore
               </div>
             </div>
           </div>
+        )}
+
+        {!subView && activeTab === 'achadinhos' && (
+          <AchadinhosLibraryManager
+            authFetch={authFetch}
+            canEdit={canEditCatalog}
+            storeName={settings?.storeName || 'Searchy'}
+            onNotify={showNotification}
+            onChanged={() => {
+              onStoreUpdated?.();
+            }}
+          />
         )}
 
         {!subView && activeTab === 'live' && (

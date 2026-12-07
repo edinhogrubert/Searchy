@@ -5,6 +5,7 @@ export type StudioComponentType =
   | 'releases'
   | 'lookbook'
   | 'live_commerce'
+  | 'achadinhos_showcase'
   | 'catalog_grid'
   | 'editorial_story';
 
@@ -119,6 +120,14 @@ export const STUDIO_COMPONENT_LIBRARY: StudioLibraryTemplate[] = [
     ctaLabel: 'Assistir apresentação',
     defaultWidth: '50%',
     defaultBg: '#171717',
+  },
+  {
+    type: 'achadinhos_showcase',
+    name: 'Vitrine de Achadinhos',
+    subtitle: 'Curadoria de links de lojas parceiras com busca rápida por código',
+    ctaLabel: 'Ver todos os achadinhos',
+    defaultWidth: '100%',
+    defaultBg: '#FFFDF9',
   },
   {
     type: 'catalog_grid',

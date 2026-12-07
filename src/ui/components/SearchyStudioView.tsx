@@ -633,6 +633,20 @@ export const SearchyStudioView: React.FC<SearchyStudioViewProps> = ({
                         </div>
                       )}
 
+                      {comp.type === 'achadinhos_showcase' && (
+                        <div className="flex items-center justify-center gap-2 mb-2.5">
+                          {['#001', '#002', '#003'].map((tag) => (
+                            <span
+                              key={tag}
+                              className="px-2 py-1.5 rounded-xs border border-current/25 text-[9px] font-mono font-bold"
+                              style={{ backgroundColor: 'rgba(255,255,255,0.28)' }}
+                            >
+                              {tag}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
                       {comp.type === 'catalog_grid' && (
                         <div className="grid grid-cols-4 gap-1.5 w-36 mb-2.5">
                           {[0, 1, 2, 3].map((box) => (

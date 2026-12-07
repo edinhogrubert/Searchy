@@ -1,7 +1,7 @@
 # Plano de Evolução — Painel da Live em 3 Modos, Página Pública de Achadinhos & Destaque Unificado
 
-> **Status:** Planejamento revisado para salvar no Git (**nenhuma alteração de código foi executada**).  
-> **Estratégia:** Execução em **5 fases independentes e sem sobrecarga**, na ordem mais segura: primeiro limpar a operação da Live (UI pura), depois construir a base e a página pública de **Achadinhos** com regras brasileiras de transparência, e somente então conectar o container polimórfico (`LocalProductHighlight` | `AchadinhoHighlight`) ao vídeo/SSE da Live.
+> **Status:** **Concluído (Fases 1 a 5 implementadas e validadas com custo R$ 0,00).**  
+> **Estratégia Executada:** Painel da Live reorganizado em 3 modos (`Operar agora`, `Preparar live`, `Resultados`), biblioteca e página pública `/achadinhos` com boas práticas de transparência, redirecionamento server-side `/go` para cliques anônimos, container polimórfico (`LocalProductHighlight` | `AchadinhoHighlight`) na Live com estado explícito `NONE | PRODUCT | ACHADINHO`, gerador local de card Stories/WhatsApp, Modo ONG na Gemini API e cache/coalescência no broadcast SSE.
 
 ---
 

@@ -11,8 +11,18 @@ import type {
   PricingProtectionConfig,
 } from '../shared/domain/pricingAudit.ts';
 import type { LiveVoicePublicState } from '../shared/domain/liveVoice.ts';
+import type {
+  AchadinhoDestinationType,
+  AchadinhoRecord,
+  LiveHighlight,
+  LiveHighlightKind,
+} from '../shared/domain/liveHighlight.ts';
 
 export type {
+  AchadinhoDestinationType,
+  AchadinhoRecord,
+  LiveHighlight,
+  LiveHighlightKind,
   LivePlaybackMode,
   LiveQuickReply,
   LiveStoryboardEnrichedScene,
@@ -265,7 +275,9 @@ export interface LiveSessionData {
   youtubeUrl: string;
   status: 'LIVE' | 'UPCOMING' | 'ENDED';
   playbackMode: LivePlaybackMode;
+  activeHighlightType?: LiveHighlightKind;
   activeProductId: string | null;
+  activeAchadinhoId?: string | null;
   activeVariantId?: string | null;
   activeSceneId?: string | null;
   flashDiscountPercent: number;
@@ -281,6 +293,7 @@ export interface LiveSessionData {
   startedAt: string | null;
   updatedAt: string;
   activeProduct?: LiveActiveProduct | null;
+  activeHighlight?: LiveHighlight | null;
   voiceNarration?: LiveVoicePublicState;
   chatMessages: LiveChatMessage[];
 }
