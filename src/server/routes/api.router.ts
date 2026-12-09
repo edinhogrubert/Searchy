@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { Router, Request, Response, NextFunction } from 'express';
-import { and, desc, eq, gte, inArray, lt, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, lt, lte, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '../../db/index.ts';
 import * as schema from '../../db/schema.ts';
@@ -17,7 +17,12 @@ import {
   verifyGuestOrderToken,
   verifyPassword,
 } from '../auth/auth.service.ts';
-import { optionalAuth, requireAuth, requireRole } from '../middleware/auth.middleware.ts';
+import {
+  optionalAuth,
+  requireAuth,
+  requireRole,
+  requireStaffOrScope,
+} from '../middleware/auth.middleware.ts';
 import { sendSuccess, sendError } from '../../shared/presentation/response.ts';
 import { AppError } from '../../shared/domain/result.ts';
 import { formatBRL } from '../../shared/domain/money.ts';
@@ -76,6 +81,15 @@ import {
   LiveHighlightKind,
 } from '../../shared/domain/liveHighlight.ts';
 import { achadinhosRouter } from './achadinhos.router.ts';
+import { integrationsRouter } from './integrations.router.ts';
+import { isLiveAutomationPaused } from '../services/integrationAuth.service.ts';
+import {
+  computeAuditDiff,
+  extractAuditActorMeta,
+  getAuditActorDisplayName,
+  getAuditActorId,
+  recordAuditEntry,
+} from '../services/audit.service.ts';
 
 export const apiRouter = Router();
 
@@ -203,28 +217,7 @@ async function releaseExpiredReservationsTx(tx: Parameters<Parameters<typeof db.
   }
 }
 
-async function recordAuditEntry(
-  executor: Pick<typeof db, 'insert'>,
-  actorId: string | null,
-  action: string,
-  entityType: string,
-  entityId: string,
-  oldValue: unknown,
-  newValue: unknown,
-  ipAddress?: string
-) {
-  await executor.insert(schema.auditLogs).values({
-    id: crypto.randomUUID(),
-    actorId,
-    action,
-    entityType,
-    entityId,
-    oldValue: oldValue ?? null,
-    newValue: newValue ?? null,
-    ipAddress: ipAddress || null,
-    createdAt: new Date(),
-  });
-}
+// recordAuditEntry centralizado em ../services/audit.service.ts
 
 // Garantir schema + seed + auth opcional antes das rotas
 apiRouter.use(
@@ -2064,8 +2057,12 @@ apiRouter.get(
       return sendSuccess(res, null);
     }
 
-    const { embeddingSettings: _omitEmb, pricingProtection: _omitPp, ...publicStoreConfig } =
-      row.config;
+    const {
+      embeddingSettings: _omitEmb,
+      pricingProtection: _omitPp,
+      aiVisionSettings: _omitAiVision,
+      ...publicStoreConfig
+    } = row.config;
 
     return sendSuccess(res, {
       ...publicStoreConfig,
@@ -2136,6 +2133,7 @@ apiRouter.put(
           : current.heroBanners,
         embeddingSettings: current.embeddingSettings,
         pricingProtection: current.pricingProtection,
+        aiVisionSettings: current.aiVisionSettings,
       };
 
       await tx
@@ -2166,7 +2164,10 @@ apiRouter.put(
 // ==========================================
 apiRouter.get(
   '/admin/products',
-  requireRole('OWNER', 'EDITOR', 'OPERATOR'),
+  requireStaffOrScope(
+    ['OWNER', 'EDITOR', 'OPERATOR'],
+    ['catalog:read', 'catalog:write', 'live:prepare']
+  ),
   asyncHandler(async (_req, res) => {
     const [allProducts, allCategories, allVariants, allImages, allInventory, allEmbeddings] = await Promise.all([
       db.select().from(schema.products).orderBy(desc(schema.products.createdAt)),
@@ -2446,7 +2447,7 @@ apiRouter.post(
 
 apiRouter.post(
   '/admin/products',
-  requireRole('OWNER', 'EDITOR'),
+  requireStaffOrScope(['OWNER', 'EDITOR'], 'catalog:write'),
   asyncHandler(async (req, res) => {
     const {
       name,
@@ -2582,13 +2583,14 @@ apiRouter.post(
 
       await recordAuditEntry(
         tx,
-        req.authUser!.id,
+        getAuditActorId(req),
         'PRODUCT_CREATED',
         'Product',
         productId,
         null,
         inserted,
-        req.ip
+        req.ip,
+        { ...extractAuditActorMeta(req), itemId: productId, outcome: 'SUCCESS' }
       );
 
       const preAudit = await runPreAuditGuard(tx, { filterProductId: productId });
@@ -2644,7 +2646,7 @@ const bulkImportBodySchema = z.object({
 
 apiRouter.post(
   '/admin/products/bulk-import',
-  requireRole('OWNER', 'EDITOR'),
+  requireStaffOrScope(['OWNER', 'EDITOR'], 'catalog:write'),
   asyncHandler(async (req, res) => {
     const parsed = bulkImportBodySchema.parse(req.body);
     const now = new Date();
@@ -2753,13 +2755,14 @@ apiRouter.post(
 
       await recordAuditEntry(
         tx,
-        req.authUser!.id,
+        getAuditActorId(req),
         'PRODUCTS_BULK_IMPORTED',
         'Product',
         `batch-${Date.now()}`,
         null,
         { count: created.length },
-        req.ip
+        req.ip,
+        { ...extractAuditActorMeta(req), outcome: 'SUCCESS' }
       );
 
       return created;
@@ -2858,7 +2861,7 @@ apiRouter.delete(
 
 apiRouter.put(
   '/admin/products/:id',
-  requireRole('OWNER', 'EDITOR'),
+  requireStaffOrScope(['OWNER', 'EDITOR'], 'catalog:write'),
   asyncHandler(async (req, res) => {
     const id = String(req.params.id);
     const {
@@ -3054,13 +3057,14 @@ apiRouter.put(
 
       await recordAuditEntry(
         tx,
-        req.authUser!.id,
+        getAuditActorId(req),
         'PRODUCT_UPDATED',
         'Product',
         id,
         product,
         saved,
-        req.ip
+        req.ip,
+        { ...extractAuditActorMeta(req), itemId: id, outcome: 'SUCCESS' }
       );
 
       const preAudit = await runPreAuditGuard(tx, { filterProductId: id });
@@ -3940,17 +3944,150 @@ apiRouter.patch(
   })
 );
 
+const auditLogsQuerySchema = z.object({
+  action: z.string().trim().max(80).optional(),
+  entityType: z.string().trim().max(60).optional(),
+  actorId: z.string().trim().max(80).optional(),
+  from: z.string().trim().max(40).optional(),
+  to: z.string().trim().max(40).optional(),
+  q: z.string().trim().max(120).optional(),
+  limit: z.coerce.number().int().min(1).max(200).optional(),
+});
+
 apiRouter.get(
   '/admin/audit-logs',
   requireRole('OWNER'),
-  asyncHandler(async (_req, res) => {
-    const logs = await db
-      .select()
-      .from(schema.auditLogs)
-      .orderBy(desc(schema.auditLogs.createdAt))
-      .limit(100);
+  asyncHandler(async (req, res) => {
+    const parsed = auditLogsQuerySchema.parse(req.query || {});
+    const limit = parsed.limit ?? 100;
+    const conditions = [];
 
-    return sendSuccess(res, logs);
+    if (parsed.action) {
+      conditions.push(eq(schema.auditLogs.action, parsed.action));
+    }
+    if (parsed.entityType) {
+      conditions.push(eq(schema.auditLogs.entityType, parsed.entityType));
+    }
+    if (parsed.actorId) {
+      conditions.push(eq(schema.auditLogs.actorId, parsed.actorId));
+    }
+    if (parsed.from) {
+      const fromDate = new Date(parsed.from);
+      if (!Number.isNaN(fromDate.getTime())) {
+        conditions.push(gte(schema.auditLogs.createdAt, fromDate));
+      }
+    }
+    if (parsed.to) {
+      const toDate = new Date(parsed.to);
+      if (!Number.isNaN(toDate.getTime())) {
+        conditions.push(lte(schema.auditLogs.createdAt, toDate));
+      }
+    }
+
+    const searchTerm = parsed.q?.toLowerCase() || '';
+    const fetchLimit = searchTerm ? Math.min(500, limit * 4) : limit;
+
+    const baseQuery = db.select().from(schema.auditLogs);
+    const rawLogs =
+      conditions.length > 0
+        ? await baseQuery
+            .where(and(...conditions))
+            .orderBy(desc(schema.auditLogs.createdAt))
+            .limit(fetchLimit)
+        : await baseQuery.orderBy(desc(schema.auditLogs.createdAt)).limit(fetchLimit);
+
+    const [allStaffUsers, distinctActionRows, distinctEntityRows] = await Promise.all([
+      db
+        .select({
+          id: schema.users.id,
+          name: schema.users.name,
+          email: schema.users.email,
+          role: schema.users.role,
+        })
+        .from(schema.users),
+      db
+        .selectDistinct({ action: schema.auditLogs.action })
+        .from(schema.auditLogs)
+        .orderBy(schema.auditLogs.action),
+      db
+        .selectDistinct({ entityType: schema.auditLogs.entityType })
+        .from(schema.auditLogs)
+        .orderBy(schema.auditLogs.entityType),
+    ]);
+
+    const userMap = new Map(allStaffUsers.map((u) => [u.id, u]));
+
+    const enriched = rawLogs
+      .map((log) => {
+        const user = log.actorId ? userMap.get(log.actorId) : undefined;
+        const rawMeta =
+          log.newValue &&
+          typeof log.newValue === 'object' &&
+          !Array.isArray(log.newValue) &&
+          '_meta' in (log.newValue as Record<string, unknown>)
+            ? ((log.newValue as Record<string, unknown>)._meta as Record<string, unknown> | undefined)
+            : undefined;
+
+        const actorName =
+          user?.name ||
+          (typeof rawMeta?.actorName === 'string' ? rawMeta.actorName : null) ||
+          (log.actorId ? log.actorId : 'SYSTEM');
+        const actorRole =
+          user?.role || (typeof rawMeta?.actorRole === 'string' ? rawMeta.actorRole : null);
+        const liveId =
+          typeof rawMeta?.liveId === 'string'
+            ? rawMeta.liveId
+            : log.entityType === 'LiveSession'
+              ? log.entityId
+              : null;
+        const itemId =
+          typeof rawMeta?.itemId === 'string'
+            ? rawMeta.itemId
+            : log.entityType === 'Achadinho' || log.entityType === 'Product'
+              ? log.entityId
+              : null;
+        const outcome = typeof rawMeta?.outcome === 'string' ? rawMeta.outcome : 'SUCCESS';
+
+        return {
+          ...log,
+          actorName,
+          actorRole,
+          actorEmail: user?.email || null,
+          liveId,
+          itemId,
+          outcome,
+        };
+      })
+      .filter((entry) => {
+        if (!searchTerm) return true;
+        const haystack = [
+          entry.action,
+          entry.entityType,
+          entry.entityId,
+          entry.actorName,
+          entry.actorRole || '',
+          entry.liveId || '',
+          entry.itemId || '',
+          entry.ipAddress || '',
+          entry.oldValue ? JSON.stringify(entry.oldValue) : '',
+          entry.newValue ? JSON.stringify(entry.newValue) : '',
+        ]
+          .join(' ')
+          .toLowerCase();
+        return haystack.includes(searchTerm);
+      })
+      .slice(0, limit);
+
+    return sendSuccess(res, enriched, 200, {
+      total: enriched.length,
+      filters: {
+        actions: distinctActionRows.map((r) => r.action),
+        entityTypes: distinctEntityRows.map((r) => r.entityType),
+        actors: allStaffUsers
+          .filter((u) => isStaffRole(u.role))
+          .map((u) => ({ id: u.id, name: u.name, role: u.role })),
+      },
+    });
   })
 );
 
@@ -4588,6 +4725,7 @@ apiRouter.post(
   requireRole('OWNER', 'EDITOR', 'OPERATOR'),
   asyncHandler(async (req, res) => {
     const parsed = voiceStartSchema.parse(req.body || {});
+    const prevState = liveVoiceSignaling.getPublicState();
     const started = liveVoiceSignaling.startHostSession({
       hostUserId: req.authUser!.id,
       hostName: parsed.hostName || req.authUser!.name || 'Apresentador Searchy',
@@ -4595,6 +4733,31 @@ apiRouter.post(
       anchorVideoSeconds: parsed.anchorVideoSeconds,
       isVideoPlaying: parsed.isVideoPlaying,
     });
+
+    await recordAuditEntry(
+      db,
+      req.authUser!.id,
+      'LIVE_VOICE_STARTED',
+      'LiveSession',
+      'live-main-1',
+      {
+        voiceActive: prevState.active,
+        connectedListeners: prevState.connectedListeners,
+      },
+      {
+        voiceActive: true,
+        hostName: started.state.hostName,
+        maxListeners: started.state.maxListeners,
+        isVideoPlaying: Boolean(parsed.isVideoPlaying ?? true),
+      },
+      req.ip,
+      {
+        ...extractAuditActorMeta(req),
+        liveId: 'live-main-1',
+        outcome: 'SUCCESS',
+      }
+    );
+
     return sendSuccess(res, started, 201);
   })
 );
@@ -4630,7 +4793,33 @@ apiRouter.post(
   requireRole('OWNER', 'EDITOR', 'OPERATOR'),
   asyncHandler(async (req, res) => {
     const hostId = typeof req.body?.hostId === 'string' ? req.body.hostId.slice(0, 80) : undefined;
+    const prevState = liveVoiceSignaling.getPublicState();
     const state = liveVoiceSignaling.stopHostSession(hostId);
+
+    if (prevState.active) {
+      await recordAuditEntry(
+        db,
+        req.authUser!.id,
+        'LIVE_VOICE_ENDED',
+        'LiveSession',
+        'live-main-1',
+        {
+          voiceActive: true,
+          hostName: prevState.hostName,
+          connectedListeners: prevState.connectedListeners,
+        },
+        {
+          voiceActive: false,
+        },
+        req.ip,
+        {
+          ...extractAuditActorMeta(req),
+          liveId: 'live-main-1',
+          outcome: 'SUCCESS',
+        }
+      );
+    }
+
     return sendSuccess(res, state);
   })
 );
@@ -4749,14 +4938,21 @@ apiRouter.post(
   '/live/chat',
   asyncHandler(async (req, res) => {
     const parsed = chatMsgSchema.parse(req.body);
-    const verifiedHost = Boolean(parsed.isHost && isStaffRole(req.authUser?.role));
+    const integrationCanHostChat = Boolean(
+      req.integrationAuth?.scopes.includes('live:operate') && !isLiveAutomationPaused()
+    );
+    const verifiedHost = Boolean(
+      parsed.isHost && (isStaffRole(req.authUser?.role) || integrationCanHostChat)
+    );
 
     const [newMsg] = await db
       .insert(schema.liveChatMessages)
       .values({
         id: `msg-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
         sessionId: 'live-main-1',
-        userName: parsed.userName || req.authUser?.name || 'Espectador',
+        userName:
+          parsed.userName ||
+          getAuditActorDisplayName(req, 'Espectador'),
         message: parsed.message,
         isHost: verifiedHost,
         createdAt: new Date(),
@@ -4784,27 +4980,42 @@ apiRouter.post(
 
 apiRouter.delete(
   '/admin/live/chat/:id',
-  requireRole('OWNER', 'EDITOR', 'OPERATOR'),
+  requireStaffOrScope(['OWNER', 'EDITOR', 'OPERATOR'], 'live:operate'),
   asyncHandler(async (req, res) => {
     const msgId = String(req.params.id || '').trim();
     if (!msgId) {
       return sendError(res, AppError.validation('ID da mensagem é obrigatório.'));
     }
 
-    await db
-      .delete(schema.liveChatMessages)
-      .where(eq(schema.liveChatMessages.id, msgId));
+    await db.transaction(async (tx) => {
+      const [removed] = await tx
+        .delete(schema.liveChatMessages)
+        .where(eq(schema.liveChatMessages.id, msgId))
+        .returning();
 
-    await recordAuditEntry(
-      db,
-      req.authUser!.id,
-      'LIVE_CHAT_MESSAGE_DELETED',
-      'LiveChatMessage',
-      msgId,
-      { id: msgId },
-      null,
-      req.ip
-    );
+      if (removed) {
+        await recordAuditEntry(
+          tx,
+          getAuditActorId(req),
+          'LIVE_CHAT_MESSAGE_DELETED',
+          'LiveChatMessage',
+          msgId,
+          {
+            id: removed.id,
+            author: removed.userName,
+            isHost: removed.isHost,
+            preview: removed.message.slice(0, 120),
+          },
+          null,
+          req.ip,
+          {
+            ...extractAuditActorMeta(req),
+            liveId: removed.sessionId || 'live-main-1',
+            outcome: 'SUCCESS',
+          }
+        );
+      }
+    });
 
     await broadcastLiveUpdate();
     return sendSuccess(res, await getEnrichedLiveSession());
@@ -4817,29 +5028,55 @@ apiRouter.post(
   asyncHandler(async (req, res) => {
     const activeViewers = Math.max(1, liveSseClients.length);
 
-    await db
-      .delete(schema.liveChatMessages)
-      .where(eq(schema.liveChatMessages.sessionId, 'live-main-1'));
+    await db.transaction(async (tx) => {
+      const [prevSession] = await tx
+        .select({
+          viewerCount: schema.liveSessions.viewerCount,
+          likeCount: schema.liveSessions.likeCount,
+        })
+        .from(schema.liveSessions)
+        .where(eq(schema.liveSessions.id, 'live-main-1'))
+        .limit(1);
 
-    await db
-      .update(schema.liveSessions)
-      .set({
-        viewerCount: activeViewers,
-        likeCount: 0,
-        updatedAt: new Date(),
-      })
-      .where(eq(schema.liveSessions.id, 'live-main-1'));
+      const deletedMessages = await tx
+        .delete(schema.liveChatMessages)
+        .where(eq(schema.liveChatMessages.sessionId, 'live-main-1'))
+        .returning({ id: schema.liveChatMessages.id });
 
-    await recordAuditEntry(
-      db,
-      req.authUser!.id,
-      'LIVE_DEMO_DATA_CLEARED',
-      'LiveSession',
-      'live-main-1',
-      null,
-      { viewerCount: activeViewers, likeCount: 0, chatCleared: true },
-      req.ip
-    );
+      await tx
+        .update(schema.liveSessions)
+        .set({
+          viewerCount: activeViewers,
+          likeCount: 0,
+          updatedAt: new Date(),
+        })
+        .where(eq(schema.liveSessions.id, 'live-main-1'));
+
+      await recordAuditEntry(
+        tx,
+        req.authUser!.id,
+        'LIVE_CHAT_CLEARED',
+        'LiveSession',
+        'live-main-1',
+        {
+          deletedMessagesCount: deletedMessages.length,
+          viewerCount: prevSession?.viewerCount ?? 0,
+          likeCount: prevSession?.likeCount ?? 0,
+        },
+        {
+          deletedMessagesCount: deletedMessages.length,
+          viewerCount: activeViewers,
+          likeCount: 0,
+          chatCleared: true,
+        },
+        req.ip,
+        {
+          ...extractAuditActorMeta(req),
+          liveId: 'live-main-1',
+          outcome: 'SUCCESS',
+        }
+      );
+    });
 
     await broadcastLiveUpdate();
     return sendSuccess(res, await getEnrichedLiveSession());
@@ -4868,7 +5105,7 @@ const quickReplySchema = z.object({
 
 apiRouter.put(
   '/admin/live/storyboard',
-  requireRole('OWNER', 'EDITOR', 'OPERATOR'),
+  requireStaffOrScope(['OWNER', 'EDITOR', 'OPERATOR'], 'live:prepare'),
   asyncHandler(async (req, res) => {
     const schemaBody = z.object({
       playbackMode: z
@@ -4887,23 +5124,76 @@ apiRouter.put(
         .limit(1);
       if (!current) throw AppError.notFound('LiveSession', 'live-main-1');
 
+      const prevStoryboard = Array.isArray(current.storyboard) ? current.storyboard : [];
+      const prevQuickReplies = Array.isArray(current.quickReplies) ? current.quickReplies : [];
       const sortedStoryboard = parsed.storyboard
         ? [...parsed.storyboard].sort((a, b) => a.startSeconds - b.startSeconds)
-        : current.storyboard;
+        : prevStoryboard;
+      const nextQuickReplies = parsed.quickReplies ?? prevQuickReplies;
+      const nextMode = parsed.playbackMode ?? current.playbackMode;
 
-      await tx
-        .update(schema.liveSessions)
-        .set({
-          playbackMode: parsed.playbackMode ?? current.playbackMode,
-          storyboard: sortedStoryboard,
-          quickReplies: parsed.quickReplies ?? current.quickReplies,
-          timelineStartedAt:
-            parsed.playbackMode === 'SERVER_PREMIERE_AUTO' && !current.timelineStartedAt
-              ? new Date()
-              : current.timelineStartedAt,
-          updatedAt: new Date(),
-        })
-        .where(eq(schema.liveSessions.id, 'live-main-1'));
+      const modeChanged = nextMode !== current.playbackMode;
+      const storyboardChanged =
+        parsed.storyboard !== undefined &&
+        JSON.stringify(sortedStoryboard) !== JSON.stringify(prevStoryboard);
+      const quickRepliesChanged =
+        parsed.quickReplies !== undefined &&
+        JSON.stringify(nextQuickReplies) !== JSON.stringify(prevQuickReplies);
+
+      if (modeChanged || storyboardChanged || quickRepliesChanged) {
+        await tx
+          .update(schema.liveSessions)
+          .set({
+            playbackMode: nextMode,
+            storyboard: sortedStoryboard,
+            quickReplies: nextQuickReplies,
+            timelineStartedAt:
+              parsed.playbackMode === 'SERVER_PREMIERE_AUTO' && !current.timelineStartedAt
+                ? new Date()
+                : current.timelineStartedAt,
+            updatedAt: new Date(),
+          })
+          .where(eq(schema.liveSessions.id, 'live-main-1'));
+
+        const actorMeta = extractAuditActorMeta(req);
+
+        if (modeChanged) {
+          await recordAuditEntry(
+            tx,
+            getAuditActorId(req),
+            'LIVE_MODE_CHANGED',
+            'LiveSession',
+            'live-main-1',
+            { playbackMode: current.playbackMode },
+            { playbackMode: nextMode },
+            req.ip,
+            { ...actorMeta, liveId: 'live-main-1', outcome: 'SUCCESS' }
+          );
+        }
+
+        if (storyboardChanged || quickRepliesChanged) {
+          await recordAuditEntry(
+            tx,
+            getAuditActorId(req),
+            'LIVE_STORYBOARD_UPDATED',
+            'LiveSession',
+            'live-main-1',
+            {
+              sceneCount: prevStoryboard.length,
+              quickReplyCount: prevQuickReplies.length,
+            },
+            {
+              sceneCount: sortedStoryboard.length,
+              quickReplyCount: nextQuickReplies.length,
+              storyboardChanged,
+              quickRepliesChanged,
+              sceneIdsSample: sortedStoryboard.slice(0, 10).map((s) => s.id),
+            },
+            req.ip,
+            { ...actorMeta, liveId: 'live-main-1', outcome: 'SUCCESS' }
+          );
+        }
+      }
 
       return runPreAuditGuard(tx, { filterLiveOnly: true });
     });
@@ -4917,17 +5207,51 @@ apiRouter.put(
 apiRouter.post(
   '/admin/live/premiere/start',
   requireRole('OWNER', 'EDITOR', 'OPERATOR'),
-  asyncHandler(async (_req, res) => {
-    await db
-      .update(schema.liveSessions)
-      .set({
-        status: 'LIVE',
-        playbackMode: 'SERVER_PREMIERE_AUTO',
-        timelineStartedAt: new Date(),
-        startedAt: new Date(),
-        updatedAt: new Date(),
-      })
-      .where(eq(schema.liveSessions.id, 'live-main-1'));
+  asyncHandler(async (req, res) => {
+    await db.transaction(async (tx) => {
+      const [current] = await tx
+        .select({
+          status: schema.liveSessions.status,
+          playbackMode: schema.liveSessions.playbackMode,
+        })
+        .from(schema.liveSessions)
+        .where(eq(schema.liveSessions.id, 'live-main-1'))
+        .limit(1);
+
+      await tx
+        .update(schema.liveSessions)
+        .set({
+          status: 'LIVE',
+          playbackMode: 'SERVER_PREMIERE_AUTO',
+          timelineStartedAt: new Date(),
+          startedAt: new Date(),
+          updatedAt: new Date(),
+        })
+        .where(eq(schema.liveSessions.id, 'live-main-1'));
+
+      await recordAuditEntry(
+        tx,
+        req.authUser!.id,
+        'LIVE_STARTED',
+        'LiveSession',
+        'live-main-1',
+        {
+          status: current?.status || null,
+          playbackMode: current?.playbackMode || null,
+        },
+        {
+          status: 'LIVE',
+          playbackMode: 'SERVER_PREMIERE_AUTO',
+          premiereRestarted: true,
+        },
+        req.ip,
+        {
+          ...extractAuditActorMeta(req),
+          liveId: 'live-main-1',
+          outcome: 'SUCCESS',
+        }
+      );
+    });
 
     await broadcastLiveUpdate();
     return sendSuccess(res, await getEnrichedLiveSession());
@@ -4936,48 +5260,88 @@ apiRouter.post(
 
 apiRouter.post(
   '/admin/live/storyboard/trigger/:sceneId',
-  requireRole('OWNER', 'EDITOR', 'OPERATOR'),
+  requireStaffOrScope(['OWNER', 'EDITOR', 'OPERATOR'], 'live:operate'),
   asyncHandler(async (req, res) => {
     const sceneId = String(req.params.sceneId || '').trim();
-    const [current] = await db
-      .select()
-      .from(schema.liveSessions)
-      .where(eq(schema.liveSessions.id, 'live-main-1'))
-      .limit(1);
-    if (!current) return sendError(res, AppError.notFound('LiveSession', 'live-main-1'));
 
-    const storyboard = Array.isArray(current.storyboard) ? current.storyboard : [];
-    const scene = storyboard.find((s) => s.id === sceneId);
-    if (!scene) {
-      return sendError(res, AppError.notFound('Cena do Storyboard', sceneId));
-    }
+    await db.transaction(async (tx) => {
+      const [current] = await tx
+        .select()
+        .from(schema.liveSessions)
+        .where(eq(schema.liveSessions.id, 'live-main-1'))
+        .limit(1);
+      if (!current) throw AppError.notFound('LiveSession', 'live-main-1');
 
-    const [product] = await db
-      .select()
-      .from(schema.products)
-      .where(eq(schema.products.id, scene.productId))
-      .limit(1);
+      const storyboard = Array.isArray(current.storyboard) ? current.storyboard : [];
+      const scene = storyboard.find((s) => s.id === sceneId);
+      if (!scene) {
+        throw AppError.notFound('Cena do Storyboard', sceneId);
+      }
 
-    await db
-      .update(schema.liveSessions)
-      .set({
-        playbackMode:
-          current.playbackMode === 'SERVER_PREMIERE_AUTO'
-            ? 'LIVE_MANUAL'
-            : current.playbackMode,
-        activeHighlightType: 'PRODUCT',
-        activeAchadinhoId: null,
-        activeSceneId: scene.id,
-        activeProductId: scene.productId,
-        activeVariantId: scene.variantId || null,
-        flashDiscountPercent: scene.discountPercent ?? current.flashDiscountPercent,
-        pinnedMessage:
-          scene.pinnedMessage ||
-          `NO AR: ${product?.name || scene.title} com ${scene.discountPercent}% OFF na Live!`,
-        highlightedAt: new Date(),
-        updatedAt: new Date(),
-      })
-      .where(eq(schema.liveSessions.id, 'live-main-1'));
+      const [product] = await tx
+        .select()
+        .from(schema.products)
+        .where(eq(schema.products.id, scene.productId))
+        .limit(1);
+
+      const nextDiscount = scene.discountPercent ?? current.flashDiscountPercent;
+      const nextMode =
+        current.playbackMode === 'SERVER_PREMIERE_AUTO' ? 'LIVE_MANUAL' : current.playbackMode;
+      const alreadyActive =
+        current.activeHighlightType === 'PRODUCT' &&
+        current.activeSceneId === scene.id &&
+        current.activeProductId === scene.productId &&
+        (current.activeVariantId || null) === (scene.variantId || null) &&
+        current.flashDiscountPercent === nextDiscount &&
+        current.playbackMode === nextMode;
+
+      await tx
+        .update(schema.liveSessions)
+        .set({
+          playbackMode: nextMode,
+          activeHighlightType: 'PRODUCT',
+          activeAchadinhoId: null,
+          activeSceneId: scene.id,
+          activeProductId: scene.productId,
+          activeVariantId: scene.variantId || null,
+          flashDiscountPercent: nextDiscount,
+          pinnedMessage:
+            scene.pinnedMessage ||
+            `NO AR: ${product?.name || scene.title} com ${scene.discountPercent}% OFF na Live!`,
+          highlightedAt: new Date(),
+          updatedAt: new Date(),
+        })
+        .where(eq(schema.liveSessions.id, 'live-main-1'));
+
+      if (!alreadyActive) {
+        await recordAuditEntry(
+          tx,
+          getAuditActorId(req),
+          'LIVE_SCENE_TRIGGERED',
+          'LiveSession',
+          'live-main-1',
+          {
+            highlightType: current.activeHighlightType || 'NONE',
+            sceneId: current.activeSceneId || null,
+            itemId: current.activeAchadinhoId || current.activeProductId || null,
+          },
+          {
+            highlightType: 'PRODUCT',
+            sceneId: scene.id,
+            title: scene.title,
+            itemId: scene.productId,
+            discountPercent: nextDiscount,
+          },
+          req.ip,
+          {
+            ...extractAuditActorMeta(req),
+            liveId: 'live-main-1',
+            itemId: scene.productId,
+            outcome: 'SUCCESS',
+          }
+        );
+      }
+    });
 
     await broadcastLiveUpdate();
     return sendSuccess(res, await getEnrichedLiveSession());
@@ -4986,51 +5350,88 @@ apiRouter.post(
 
 apiRouter.post(
   '/admin/live/storyboard/next',
-  requireRole('OWNER', 'EDITOR', 'OPERATOR'),
-  asyncHandler(async (_req, res) => {
-    const [current] = await db
-      .select()
-      .from(schema.liveSessions)
-      .where(eq(schema.liveSessions.id, 'live-main-1'))
-      .limit(1);
-    if (!current) return sendError(res, AppError.notFound('LiveSession', 'live-main-1'));
+  requireStaffOrScope(['OWNER', 'EDITOR', 'OPERATOR'], 'live:operate'),
+  asyncHandler(async (req, res) => {
+    await db.transaction(async (tx) => {
+      const [current] = await tx
+        .select()
+        .from(schema.liveSessions)
+        .where(eq(schema.liveSessions.id, 'live-main-1'))
+        .limit(1);
+      if (!current) throw AppError.notFound('LiveSession', 'live-main-1');
 
-    const storyboard = Array.isArray(current.storyboard)
-      ? [...current.storyboard].sort((a, b) => a.startSeconds - b.startSeconds)
-      : [];
-    if (storyboard.length === 0) {
-      return sendError(res, AppError.validation('O Storyboard ainda não possui cenas cadastradas.'));
-    }
+      const storyboard = Array.isArray(current.storyboard)
+        ? [...current.storyboard].sort((a, b) => a.startSeconds - b.startSeconds)
+        : [];
+      if (storyboard.length === 0) {
+        throw AppError.validation('O Storyboard ainda não possui cenas cadastradas.');
+      }
 
-    const currIdx = storyboard.findIndex((s) => s.id === current.activeSceneId);
-    const nextScene =
-      currIdx >= 0 && currIdx + 1 < storyboard.length
-        ? storyboard[currIdx + 1]
-        : storyboard[0];
+      const currIdx = storyboard.findIndex((s) => s.id === current.activeSceneId);
+      const nextScene =
+        currIdx >= 0 && currIdx + 1 < storyboard.length ? storyboard[currIdx + 1] : storyboard[0];
 
-    const [product] = await db
-      .select()
-      .from(schema.products)
-      .where(eq(schema.products.id, nextScene.productId))
-      .limit(1);
+      const [product] = await tx
+        .select()
+        .from(schema.products)
+        .where(eq(schema.products.id, nextScene.productId))
+        .limit(1);
 
-    await db
-      .update(schema.liveSessions)
-      .set({
-        playbackMode: 'LIVE_MANUAL',
-        activeHighlightType: 'PRODUCT',
-        activeAchadinhoId: null,
-        activeSceneId: nextScene.id,
-        activeProductId: nextScene.productId,
-        activeVariantId: nextScene.variantId || null,
-        flashDiscountPercent: nextScene.discountPercent ?? current.flashDiscountPercent,
-        pinnedMessage:
-          nextScene.pinnedMessage ||
-          `NO AR: ${product?.name || nextScene.title} com ${nextScene.discountPercent}% OFF na Live!`,
-        highlightedAt: new Date(),
-        updatedAt: new Date(),
-      })
-      .where(eq(schema.liveSessions.id, 'live-main-1'));
+      const nextDiscount = nextScene.discountPercent ?? current.flashDiscountPercent;
+      const alreadyActive =
+        current.activeHighlightType === 'PRODUCT' &&
+        current.activeSceneId === nextScene.id &&
+        current.activeProductId === nextScene.productId &&
+        current.playbackMode === 'LIVE_MANUAL';
+
+      await tx
+        .update(schema.liveSessions)
+        .set({
+          playbackMode: 'LIVE_MANUAL',
+          activeHighlightType: 'PRODUCT',
+          activeAchadinhoId: null,
+          activeSceneId: nextScene.id,
+          activeProductId: nextScene.productId,
+          activeVariantId: nextScene.variantId || null,
+          flashDiscountPercent: nextDiscount,
+          pinnedMessage:
+            nextScene.pinnedMessage ||
+            `NO AR: ${product?.name || nextScene.title} com ${nextScene.discountPercent}% OFF na Live!`,
+          highlightedAt: new Date(),
+          updatedAt: new Date(),
+        })
+        .where(eq(schema.liveSessions.id, 'live-main-1'));
+
+      if (!alreadyActive) {
+        await recordAuditEntry(
+          tx,
+          getAuditActorId(req),
+          'LIVE_SCENE_TRIGGERED',
+          'LiveSession',
+          'live-main-1',
+          {
+            highlightType: current.activeHighlightType || 'NONE',
+            sceneId: current.activeSceneId || null,
+            itemId: current.activeAchadinhoId || current.activeProductId || null,
+          },
+          {
+            highlightType: 'PRODUCT',
+            sceneId: nextScene.id,
+            title: nextScene.title,
+            itemId: nextScene.productId,
+            discountPercent: nextDiscount,
+            viaNextStep: true,
+          },
+          req.ip,
+          {
+            ...extractAuditActorMeta(req),
+            liveId: 'live-main-1',
+            itemId: nextScene.productId,
+            outcome: 'SUCCESS',
+          }
+        );
+      }
+    });
 
     await broadcastLiveUpdate();
     return sendSuccess(res, await getEnrichedLiveSession());
@@ -5113,7 +5514,7 @@ apiRouter.get(
 
 apiRouter.put(
   '/admin/live/session',
-  requireRole('OWNER', 'EDITOR', 'OPERATOR'),
+  requireStaffOrScope(['OWNER', 'EDITOR', 'OPERATOR'], 'live:prepare'),
   asyncHandler(async (req, res) => {
     const {
       title,
@@ -5141,6 +5542,7 @@ apiRouter.put(
         playbackMode === 'LIVE_MANUAL'
           ? playbackMode
           : current.playbackMode;
+      const nextStatus = status !== undefined ? status : current.status;
 
       const [updated] = await tx
         .update(schema.liveSessions)
@@ -5149,7 +5551,7 @@ apiRouter.put(
           description: description !== undefined ? String(description) : current.description,
           youtubeUrl: nextYoutubeUrl,
           youtubeVideoId: extractYoutubeId(nextYoutubeUrl),
-          status: status !== undefined ? status : current.status,
+          status: nextStatus,
           playbackMode: nextMode,
           flashDiscountPercent:
             flashDiscountPercent !== undefined
@@ -5161,16 +5563,80 @@ apiRouter.put(
         .where(eq(schema.liveSessions.id, 'live-main-1'))
         .returning();
 
-      await recordAuditEntry(
-        tx,
-        req.authUser!.id,
-        'LIVE_SESSION_UPDATED',
-        'LiveSession',
-        'live-main-1',
-        current,
-        updated,
-        req.ip
+      const actorMeta = extractAuditActorMeta(req);
+      const statusChanged = current.status !== updated.status;
+      const modeChanged = current.playbackMode !== updated.playbackMode;
+
+      if (statusChanged && updated.status === 'LIVE') {
+        await recordAuditEntry(
+          tx,
+          getAuditActorId(req),
+          'LIVE_STARTED',
+          'LiveSession',
+          'live-main-1',
+          { status: current.status },
+          { status: updated.status, playbackMode: updated.playbackMode },
+          req.ip,
+          { ...actorMeta, liveId: 'live-main-1', outcome: 'SUCCESS' }
+        );
+      } else if (statusChanged && updated.status === 'ENDED') {
+        await recordAuditEntry(
+          tx,
+          getAuditActorId(req),
+          'LIVE_ENDED',
+          'LiveSession',
+          'live-main-1',
+          { status: current.status },
+          { status: updated.status },
+          req.ip,
+          { ...actorMeta, liveId: 'live-main-1', outcome: 'SUCCESS' }
+        );
+      }
+
+      if (modeChanged) {
+        await recordAuditEntry(
+          tx,
+          getAuditActorId(req),
+          'LIVE_MODE_CHANGED',
+          'LiveSession',
+          'live-main-1',
+          { playbackMode: current.playbackMode },
+          { playbackMode: updated.playbackMode },
+          req.ip,
+          { ...actorMeta, liveId: 'live-main-1', outcome: 'SUCCESS' }
+        );
+      }
+
+      const settingsFields = [
+        'title',
+        'description',
+        'youtubeVideoId',
+        'flashDiscountPercent',
+        'pinnedMessage',
+        ...(statusChanged && updated.status !== 'LIVE' && updated.status !== 'ENDED'
+          ? (['status'] as const)
+          : ([] as const)),
+      ] as const;
+
+      const settingsDiff = computeAuditDiff(
+        current as unknown as Record<string, unknown>,
+        updated as unknown as Record<string, unknown>,
+        settingsFields
       );
+
+      if (settingsDiff.changed) {
+        await recordAuditEntry(
+          tx,
+          getAuditActorId(req),
+          'LIVE_SETTINGS_UPDATED',
+          'LiveSession',
+          'live-main-1',
+          settingsDiff.oldDiff,
+          settingsDiff.newDiff,
+          req.ip,
+          { ...actorMeta, liveId: 'live-main-1', outcome: 'SUCCESS' }
+        );
+      }
 
       return runPreAuditGuard(tx, { filterLiveOnly: true });
     });
@@ -5183,7 +5649,7 @@ apiRouter.put(
 
 apiRouter.post(
   '/admin/live/highlight',
-  requireRole('OWNER', 'EDITOR', 'OPERATOR'),
+  requireStaffOrScope(['OWNER', 'EDITOR', 'OPERATOR'], 'live:operate'),
   asyncHandler(async (req, res) => {
     const {
       type,
@@ -5202,11 +5668,7 @@ apiRouter.post(
         ? 'ACHADINHO'
         : 'LOCAL_PRODUCT';
 
-    const [current] = await db
-      .select()
-      .from(schema.liveSessions)
-      .where(eq(schema.liveSessions.id, 'live-main-1'))
-      .limit(1);
+    const actorMeta = extractAuditActorMeta(req);
 
     if (resolvedKind === 'ACHADINHO') {
       const cleanAchId = String(achadinhoId || '').trim();
@@ -5214,73 +5676,100 @@ apiRouter.post(
         return sendError(res, AppError.validation('Informe o achadinhoId para destacar.'));
       }
 
-      const [achadinho] = await db
-        .select()
-        .from(schema.achadinhos)
-        .where(and(eq(schema.achadinhos.id, cleanAchId), eq(schema.achadinhos.isActive, true)))
-        .limit(1);
-      if (!achadinho) {
-        return sendError(res, AppError.notFound('Achadinho', cleanAchId));
-      }
+      const { switchedToManual } = await db.transaction(async (tx) => {
+        const [current] = await tx
+          .select()
+          .from(schema.liveSessions)
+          .where(eq(schema.liveSessions.id, 'live-main-1'))
+          .limit(1);
 
-      const switchedToManual =
-        current?.playbackMode !== undefined && current.playbackMode !== 'LIVE_MANUAL';
+        const [achadinho] = await tx
+          .select()
+          .from(schema.achadinhos)
+          .where(and(eq(schema.achadinhos.id, cleanAchId), eq(schema.achadinhos.isActive, true)))
+          .limit(1);
+        if (!achadinho) {
+          throw AppError.notFound('Achadinho', cleanAchId);
+        }
 
-      await db
-        .update(schema.liveSessions)
-        .set({
-          playbackMode: 'LIVE_MANUAL',
-          activeHighlightType: 'ACHADINHO',
-          activeAchadinhoId: achadinho.id,
-          activeProductId: null,
-          activeVariantId: null,
-          activeSceneId: null,
-          pinnedMessage:
-            pinnedMessage !== undefined
-              ? String(pinnedMessage)
-              : `ACHADINHO #${achadinho.code} NO AR · ${achadinho.title} (${achadinho.sourceLabel})`,
-          highlightedAt: new Date(),
-          updatedAt: new Date(),
-        })
-        .where(eq(schema.liveSessions.id, 'live-main-1'));
+        const switched =
+          current?.playbackMode !== undefined && current.playbackMode !== 'LIVE_MANUAL';
+        const nextPinned =
+          pinnedMessage !== undefined
+            ? String(pinnedMessage)
+            : `ACHADINHO #${achadinho.code} NO AR · ${achadinho.title} (${achadinho.sourceLabel})`;
 
-      if (announceInChat) {
-        const couponPart = achadinho.couponCode ? ` | Cupom: ${achadinho.couponCode}` : '';
-        const pricePart = achadinho.priceLabel ? ` (Ref. ${achadinho.priceLabel})` : '';
-        const autoMsg =
-          typeof chatMessageOverride === 'string' && chatMessageOverride.trim()
-            ? chatMessageOverride.trim().slice(0, 320)
-            : `Achadinho #${achadinho.code} no ar: ${achadinho.title}${pricePart} — vendido por ${achadinho.sourceLabel}${couponPart}. Toque no card ao lado ou busque #${achadinho.code} em /achadinhos.`;
+        const isNoOp =
+          current?.activeHighlightType === 'ACHADINHO' &&
+          current?.activeAchadinhoId === achadinho.id &&
+          current?.playbackMode === 'LIVE_MANUAL' &&
+          !announceInChat &&
+          (pinnedMessage === undefined || nextPinned === current.pinnedMessage);
 
-        await db.insert(schema.liveChatMessages).values({
-          id: `msg-${crypto.randomUUID().slice(0, 8)}`,
-          sessionId: 'live-main-1',
-          userName: req.authUser?.name || 'Apresentador Searchy',
-          message: autoMsg,
-          isHost: true,
-          createdAt: new Date(),
-        });
-      }
+        await tx
+          .update(schema.liveSessions)
+          .set({
+            playbackMode: 'LIVE_MANUAL',
+            activeHighlightType: 'ACHADINHO',
+            activeAchadinhoId: achadinho.id,
+            activeProductId: null,
+            activeVariantId: null,
+            activeSceneId: null,
+            pinnedMessage: nextPinned,
+            highlightedAt: new Date(),
+            updatedAt: new Date(),
+          })
+          .where(eq(schema.liveSessions.id, 'live-main-1'));
 
-      await recordAuditEntry(
-        db,
-        req.authUser!.id,
-        'LIVE_ACHADINHO_HIGHLIGHTED',
-        'LiveSession',
-        'live-main-1',
-        {
-          activeHighlightType: current?.activeHighlightType || 'NONE',
-          activeProductId: current?.activeProductId || null,
-          activeAchadinhoId: current?.activeAchadinhoId || null,
-        },
-        {
-          activeHighlightType: 'ACHADINHO',
-          activeAchadinhoId: achadinho.id,
-          code: achadinho.code,
-          switchedToManual,
-        },
-        req.ip
-      );
+        if (announceInChat) {
+          const couponPart = achadinho.couponCode ? ` | Cupom: ${achadinho.couponCode}` : '';
+          const pricePart = achadinho.priceLabel ? ` (Ref. ${achadinho.priceLabel})` : '';
+          const autoMsg =
+            typeof chatMessageOverride === 'string' && chatMessageOverride.trim()
+              ? chatMessageOverride.trim().slice(0, 320)
+              : `Achadinho #${achadinho.code} no ar: ${achadinho.title}${pricePart} — vendido por ${achadinho.sourceLabel}${couponPart}. Toque no card ao lado ou busque #${achadinho.code} em /achadinhos.`;
+
+          await tx.insert(schema.liveChatMessages).values({
+            id: `msg-${crypto.randomUUID().slice(0, 8)}`,
+            sessionId: 'live-main-1',
+            userName: getAuditActorDisplayName(req, 'Apresentador Searchy'),
+            message: autoMsg,
+            isHost: true,
+            createdAt: new Date(),
+          });
+        }
+
+        if (!isNoOp) {
+          await recordAuditEntry(
+            tx,
+            getAuditActorId(req),
+            'LIVE_ACHADINHO_HIGHLIGHTED',
+            'LiveSession',
+            'live-main-1',
+            {
+              highlightType: current?.activeHighlightType || 'NONE',
+              itemId: current?.activeAchadinhoId || current?.activeProductId || null,
+            },
+            {
+              highlightType: 'ACHADINHO',
+              itemId: achadinho.id,
+              code: achadinho.code,
+              title: achadinho.title,
+              announceInChat: Boolean(announceInChat),
+              switchedToManual: switched,
+            },
+            req.ip,
+            {
+              ...actorMeta,
+              liveId: 'live-main-1',
+              itemId: achadinho.id,
+              outcome: 'SUCCESS',
+            }
+          );
+        }
+
+        return { switchedToManual: switched };
+      });
 
       await broadcastLiveUpdate();
       const enriched = await getEnrichedLiveSession();
@@ -5291,75 +5780,106 @@ apiRouter.post(
       return sendError(res, AppError.validation('Informe o productId para destacar.'));
     }
 
-    const [product] = await db
-      .select()
-      .from(schema.products)
-      .where(eq(schema.products.id, productId))
-      .limit(1);
-    if (!product) {
-      return sendError(res, AppError.notFound('Produto', productId));
-    }
+    await db.transaction(async (tx) => {
+      const [current] = await tx
+        .select()
+        .from(schema.liveSessions)
+        .where(eq(schema.liveSessions.id, 'live-main-1'))
+        .limit(1);
 
-    const discount =
-      flashDiscountPercent !== undefined
-        ? Math.min(90, Math.max(0, Number(flashDiscountPercent)))
-        : current?.flashDiscountPercent ?? 20;
+      const [product] = await tx
+        .select()
+        .from(schema.products)
+        .where(eq(schema.products.id, productId))
+        .limit(1);
+      if (!product) {
+        throw AppError.notFound('Produto', productId);
+      }
 
-    await db
-      .update(schema.liveSessions)
-      .set({
-        playbackMode:
-          current?.playbackMode === 'SERVER_PREMIERE_AUTO'
-            ? 'LIVE_MANUAL'
-            : current?.playbackMode || 'LIVE_MANUAL',
-        activeHighlightType: 'PRODUCT',
-        activeAchadinhoId: null,
-        activeSceneId: sceneId || null,
-        activeProductId: productId,
-        activeVariantId: variantId || null,
-        flashDiscountPercent: discount,
-        pinnedMessage:
-          pinnedMessage !== undefined
-            ? String(pinnedMessage)
-            : `OFERTA NO AR: ${product.name} com ${discount}% OFF exclusivo na Live!`,
-        highlightedAt: new Date(),
-        updatedAt: new Date(),
-      })
-      .where(eq(schema.liveSessions.id, 'live-main-1'));
+      const discount =
+        flashDiscountPercent !== undefined
+          ? Math.min(90, Math.max(0, Number(flashDiscountPercent)))
+          : current?.flashDiscountPercent ?? 20;
 
-    if (announceInChat) {
-      const autoMsg =
-        typeof chatMessageOverride === 'string' && chatMessageOverride.trim()
-          ? chatMessageOverride.trim().slice(0, 320)
-          : `Oferta no ar: ${product.name} com ${discount}% OFF exclusivo na live! Selecione seu tamanho ao lado para garantir o seu.`;
-      await db.insert(schema.liveChatMessages).values({
-        id: `msg-${crypto.randomUUID().slice(0, 8)}`,
-        sessionId: 'live-main-1',
-        userName: req.authUser?.name || 'Apresentador Searchy',
-        message: autoMsg,
-        isHost: true,
-        createdAt: new Date(),
-      });
-    }
+      const nextMode =
+        current?.playbackMode === 'SERVER_PREMIERE_AUTO'
+          ? 'LIVE_MANUAL'
+          : current?.playbackMode || 'LIVE_MANUAL';
 
-    await recordAuditEntry(
-      db,
-      req.authUser!.id,
-      'LIVE_PRODUCT_HIGHLIGHTED',
-      'LiveSession',
-      'live-main-1',
-      {
-        activeHighlightType: current?.activeHighlightType || 'NONE',
-        activeProductId: current?.activeProductId || null,
-        activeAchadinhoId: current?.activeAchadinhoId || null,
-      },
-      {
-        activeHighlightType: 'PRODUCT',
-        activeProductId: productId,
-        flashDiscountPercent: discount,
-      },
-      req.ip
-    );
+      const nextPinned =
+        pinnedMessage !== undefined
+          ? String(pinnedMessage)
+          : `OFERTA NO AR: ${product.name} com ${discount}% OFF exclusivo na Live!`;
+
+      const isNoOp =
+        current?.activeHighlightType === 'PRODUCT' &&
+        current?.activeProductId === productId &&
+        (current?.activeVariantId || null) === (variantId || null) &&
+        (current?.activeSceneId || null) === (sceneId || null) &&
+        current?.flashDiscountPercent === discount &&
+        current?.playbackMode === nextMode &&
+        !announceInChat &&
+        (pinnedMessage === undefined || nextPinned === current.pinnedMessage);
+
+      await tx
+        .update(schema.liveSessions)
+        .set({
+          playbackMode: nextMode,
+          activeHighlightType: 'PRODUCT',
+          activeAchadinhoId: null,
+          activeSceneId: sceneId || null,
+          activeProductId: productId,
+          activeVariantId: variantId || null,
+          flashDiscountPercent: discount,
+          pinnedMessage: nextPinned,
+          highlightedAt: new Date(),
+          updatedAt: new Date(),
+        })
+        .where(eq(schema.liveSessions.id, 'live-main-1'));
+
+      if (announceInChat) {
+        const autoMsg =
+          typeof chatMessageOverride === 'string' && chatMessageOverride.trim()
+            ? chatMessageOverride.trim().slice(0, 320)
+            : `Oferta no ar: ${product.name} com ${discount}% OFF exclusivo na live! Selecione seu tamanho ao lado para garantir o seu.`;
+        await tx.insert(schema.liveChatMessages).values({
+          id: `msg-${crypto.randomUUID().slice(0, 8)}`,
+          sessionId: 'live-main-1',
+          userName: getAuditActorDisplayName(req, 'Apresentador Searchy'),
+          message: autoMsg,
+          isHost: true,
+          createdAt: new Date(),
+        });
+      }
+
+      if (!isNoOp) {
+        await recordAuditEntry(
+          tx,
+          getAuditActorId(req),
+          'LIVE_PRODUCT_HIGHLIGHTED',
+          'LiveSession',
+          'live-main-1',
+          {
+            highlightType: current?.activeHighlightType || 'NONE',
+            itemId: current?.activeProductId || current?.activeAchadinhoId || null,
+          },
+          {
+            highlightType: 'PRODUCT',
+            itemId: productId,
+            productName: product.name,
+            flashDiscountPercent: discount,
+            announceInChat: Boolean(announceInChat),
+          },
+          req.ip,
+          {
+            ...actorMeta,
+            liveId: 'live-main-1',
+            itemId: productId,
+            outcome: 'SUCCESS',
+          }
+        );
+      }
+    });
 
     await broadcastLiveUpdate();
     return sendSuccess(res, await getEnrichedLiveSession());
@@ -5368,41 +5888,59 @@ apiRouter.post(
 
 apiRouter.post(
   '/admin/live/clear-highlight',
-  requireRole('OWNER', 'EDITOR', 'OPERATOR'),
+  requireStaffOrScope(['OWNER', 'EDITOR', 'OPERATOR'], 'live:operate'),
   asyncHandler(async (req, res) => {
-    const [current] = await db
-      .select()
-      .from(schema.liveSessions)
-      .where(eq(schema.liveSessions.id, 'live-main-1'))
-      .limit(1);
+    await db.transaction(async (tx) => {
+      const [current] = await tx
+        .select()
+        .from(schema.liveSessions)
+        .where(eq(schema.liveSessions.id, 'live-main-1'))
+        .limit(1);
 
-    await db
-      .update(schema.liveSessions)
-      .set({
-        activeHighlightType: 'NONE',
-        activeSceneId: null,
-        activeProductId: null,
-        activeAchadinhoId: null,
-        activeVariantId: null,
-        highlightedAt: null,
-        updatedAt: new Date(),
-      })
-      .where(eq(schema.liveSessions.id, 'live-main-1'));
+      const alreadyCleared =
+        !current ||
+        (current.activeHighlightType === 'NONE' &&
+          !current.activeProductId &&
+          !current.activeAchadinhoId &&
+          !current.activeSceneId);
 
-    await recordAuditEntry(
-      db,
-      req.authUser!.id,
-      'LIVE_HIGHLIGHT_CLEARED',
-      'LiveSession',
-      'live-main-1',
-      {
-        activeHighlightType: current?.activeHighlightType || 'NONE',
-        activeProductId: current?.activeProductId || null,
-        activeAchadinhoId: current?.activeAchadinhoId || null,
-      },
-      { activeHighlightType: 'NONE' },
-      req.ip
-    );
+      await tx
+        .update(schema.liveSessions)
+        .set({
+          activeHighlightType: 'NONE',
+          activeSceneId: null,
+          activeProductId: null,
+          activeAchadinhoId: null,
+          activeVariantId: null,
+          highlightedAt: null,
+          updatedAt: new Date(),
+        })
+        .where(eq(schema.liveSessions.id, 'live-main-1'));
+
+      if (!alreadyCleared) {
+        await recordAuditEntry(
+          tx,
+          getAuditActorId(req),
+          'LIVE_HIGHLIGHT_CLEARED',
+          'LiveSession',
+          'live-main-1',
+          {
+            highlightType: current.activeHighlightType || 'NONE',
+            itemId: current.activeAchadinhoId || current.activeProductId || null,
+          },
+          {
+            highlightType: 'NONE',
+            itemId: null,
+          },
+          req.ip,
+          {
+            ...extractAuditActorMeta(req),
+            liveId: 'live-main-1',
+            outcome: 'SUCCESS',
+          }
+        );
+      }
+    });
 
     await broadcastLiveUpdate();
     return sendSuccess(res, await getEnrichedLiveSession());
@@ -5969,7 +6507,7 @@ const uploadMediaSchema = z.object({
 
 apiRouter.post(
   '/admin/media/upload',
-  requireRole('OWNER', 'EDITOR'),
+  requireStaffOrScope(['OWNER', 'EDITOR'], ['catalog:write', 'achadinhos:write']),
   asyncHandler(async (req, res) => {
     const parsed = uploadMediaSchema.parse(req.body);
     const cleaned = parsed.dataBase64.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, '');
@@ -6028,14 +6566,14 @@ apiRouter.post(
         altText: parsed.altText || parsed.title,
         focalPoint: { x: 50, y: 35 },
         sourceCredits: parsed.sourceCredits,
-        createdBy: req.authUser!.id,
+        createdBy: getAuditActorId(req),
         createdAt: new Date(),
       })
       .returning();
 
     await recordAuditEntry(
       db,
-      req.authUser!.id,
+      getAuditActorId(req),
       'MEDIA_UPLOADED',
       'MediaAsset',
       created.id,
@@ -7134,6 +7672,7 @@ apiRouter.patch(
 );
 
 apiRouter.use(achadinhosRouter);
+apiRouter.use(integrationsRouter);
 
 
 

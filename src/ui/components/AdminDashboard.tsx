@@ -54,6 +54,8 @@ import { LiveDirectorPanel } from './LiveDirectorPanel.tsx';
 import { PricingAuditPanel } from './PricingAuditPanel.tsx';
 import { BulkPhotoProductImporter } from './BulkPhotoProductImporter.tsx';
 import { AchadinhosLibraryManager } from './live/AchadinhosLibraryManager.tsx';
+import { AuditLogsPanel } from './AuditLogsPanel.tsx';
+import { IntegrationsControlPanel } from './IntegrationsControlPanel.tsx';
 
 interface AdminDashboardProps {
   onClose: () => void;
@@ -3660,38 +3662,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onClose, onStore
               </div>
             </div>
 
-            <div className="bg-white border border-zinc-200 rounded-xs p-5 shadow-xs space-y-3">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-900 flex items-center gap-2">
-                <FileText className="w-4 h-4 text-zinc-600" />
-                <span>Trilha de Auditoria Completa (PostgreSQL)</span>
-              </h3>
-              <div className="overflow-x-auto max-h-96 overflow-y-auto">
-                <table className="w-full text-left text-xs border-collapse font-mono">
-                  <thead>
-                    <tr className="border-b border-zinc-200 text-zinc-500">
-                      <th className="py-2 px-2">Data/Hora</th>
-                      <th className="py-2 px-2">Ação</th>
-                      <th className="py-2 px-2">Entidade</th>
-                      <th className="py-2 px-2">ID</th>
-                      <th className="py-2 px-2">Ator</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-zinc-100">
-                    {auditLogsList.map((log: any) => (
-                      <tr key={log.id} className="hover:bg-zinc-50">
-                        <td className="py-2 px-2 text-zinc-400">
-                          {new Date(log.createdAt).toLocaleString('pt-BR')}
-                        </td>
-                        <td className="py-2 px-2 font-bold text-zinc-900">{log.action}</td>
-                        <td className="py-2 px-2 text-zinc-600">{log.entityType}</td>
-                        <td className="py-2 px-2 text-zinc-500">{log.entityId}</td>
-                        <td className="py-2 px-2 text-zinc-500">{log.actorId || 'SYSTEM'}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
+            <IntegrationsControlPanel
+              authFetch={authFetch}
+              showNotification={showNotification}
+            />
+
+            <AuditLogsPanel
+              authFetch={authFetch}
+              initialLogs={auditLogsList}
+              staffUsers={teamUsers}
+            />
           </div>
         )}
       </main>

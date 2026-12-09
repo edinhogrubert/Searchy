@@ -9,8 +9,11 @@ import {
   Radio,
   Image as ImageIcon,
   AlertCircle,
+  Wand2,
+  Square,
 } from 'lucide-react';
 import { formatBRL } from '../../shared/domain/money.ts';
+import type { AiVisionStatus, CatalogDraftSuggestion } from '../../shared/domain/integrations.ts';
 
 interface BulkPhotoProductImporterProps {
   isOpen: boolean;
@@ -35,6 +38,14 @@ interface DraftBulkItem {
   costReais: number;
   colorName: string;
   colorHex: string;
+  description?: string;
+  fabricDetails?: string;
+  tags?: string[];
+  aiAnalyzed?: boolean;
+  aiAnalyzing?: boolean;
+  aiProvider?: string;
+  aiConfidence?: number;
+  aiNotes?: string;
   status: 'pending' | 'uploading' | 'done' | 'error';
   errorText?: string;
 }
@@ -190,14 +201,40 @@ export const BulkPhotoProductImporter: React.FC<BulkPhotoProductImporterProps> =
   const [importErrorBanner, setImportErrorBanner] = useState<string | null>(null);
   const [confirmCleanup, setConfirmCleanup] = useState<boolean>(false);
   const [cleaningUp, setCleaningUp] = useState<boolean>(false);
+  const [aiStatus, setAiStatus] = useState<AiVisionStatus | null>(null);
+  const [preferredProvider, setPreferredProvider] = useState<'auto' | 'muse' | 'gemini'>('auto');
+  const [isAnalyzingAi, setIsAnalyzingAi] = useState<boolean>(false);
+  const [aiProgressText, setAiProgressText] = useState<string>('');
+  const [aiProgressPct, setAiProgressPct] = useState<number>(0);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const aiAbortRef = useRef<boolean>(false);
 
   useEffect(() => {
     return () => {
+      aiAbortRef.current = true;
       items.forEach((it) => URL.revokeObjectURL(it.previewUrl));
     };
   }, []);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await authFetch('/api/v1/admin/ai/status');
+        const json = await res.json();
+        if (!cancelled && json?.success && json.data) {
+          setAiStatus(json.data as AiVisionStatus);
+        }
+      } catch {
+        // Silencioso: o importador funciona normalmente sem visão IA
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, authFetch]);
 
   const validCategories = useMemo(
     () => (categories.length > 0 ? categories : [{ id: 'cat-1', name: 'Coleção' }]),
@@ -329,9 +366,138 @@ export const BulkPhotoProductImporter: React.FC<BulkPhotoProductImporterProps> =
     }
   };
 
+  const analyzeSingleDraftItem = async (
+    item: DraftBulkItem
+  ): Promise<{ ok: true; suggestion: CatalogDraftSuggestion } | { ok: false; error: string }> => {
+    handleUpdateItem(item.localId, { aiAnalyzing: true });
+    try {
+      const compressedBase64 = await compressImageToDataUrl(item.file, 800, 0.78);
+      const res = await authFetch('/api/v1/admin/ai/catalog-draft', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          imageDataUrl: compressedBase64,
+          fileName: item.fileName,
+          availableCategories: validCategories,
+          preferredProvider,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json?.success || !json?.data) {
+        handleUpdateItem(item.localId, { aiAnalyzing: false });
+        return {
+          ok: false,
+          error: json?.error?.message || `Falha na análise IA (HTTP ${res.status})`,
+        };
+      }
+
+      const suggestion = json.data as CatalogDraftSuggestion;
+      const matchedCategoryId =
+        suggestion.suggestedCategoryId &&
+        validCategories.some((c) => c.id === suggestion.suggestedCategoryId)
+          ? suggestion.suggestedCategoryId
+          : item.categoryId;
+
+      handleUpdateItem(item.localId, {
+        name: suggestion.name || item.name,
+        description: suggestion.description || item.description,
+        fabricDetails: suggestion.fabricDetails || item.fabricDetails,
+        colorName: suggestion.colorName || item.colorName,
+        colorHex: suggestion.colorHex || item.colorHex,
+        categoryId: matchedCategoryId,
+        tags: suggestion.tags || [],
+        aiAnalyzed: true,
+        aiAnalyzing: false,
+        aiProvider: suggestion.provider,
+        aiConfidence: suggestion.confidence,
+        aiNotes: suggestion.notes,
+      });
+
+      return { ok: true, suggestion };
+    } catch (err: unknown) {
+      handleUpdateItem(item.localId, { aiAnalyzing: false });
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Erro de conexão na análise IA.',
+      };
+    }
+  };
+
+  const handleAnalyzeBatchWithAi = async () => {
+    if (!aiStatus?.enabled || isAnalyzingAi || isImporting) return;
+    const unanalyzed = items.filter((it) => it.status !== 'done' && !it.aiAnalyzed);
+    const targets = unanalyzed.length > 0 ? unanalyzed : items.filter((it) => it.status !== 'done');
+    if (targets.length === 0) return;
+
+    aiAbortRef.current = false;
+    setIsAnalyzingAi(true);
+    setAiProgressPct(3);
+    setAiProgressText(`Preparando análise de ${targets.length} foto(s)...`);
+
+    let succeeded = 0;
+    let failed = 0;
+    let firstError: string | null = null;
+    let cancelled = false;
+
+    for (let i = 0; i < targets.length; i++) {
+      if (aiAbortRef.current) {
+        cancelled = true;
+        break;
+      }
+      const target = targets[i];
+      setAiProgressText(`Analisando foto ${i + 1} de ${targets.length} com IA...`);
+      setAiProgressPct(Math.round(((i + 0.4) / targets.length) * 100));
+
+      const result = await analyzeSingleDraftItem(target);
+      if (result.ok) {
+        succeeded += 1;
+      } else {
+        failed += 1;
+        if (!firstError) firstError = result.error;
+      }
+      setAiProgressPct(Math.round(((i + 1) / targets.length) * 100));
+    }
+
+    setIsAnalyzingAi(false);
+    setAiProgressText('');
+    setAiProgressPct(0);
+
+    if (cancelled) {
+      showNotification(
+        succeeded > 0
+          ? `Análise interrompida: ${succeeded} rascunho(s) preenchido(s) antes da parada.`
+          : 'Análise interrompida pelo operador.'
+      );
+    } else if (succeeded > 0) {
+      showNotification(
+        failed > 0
+          ? `${succeeded} foto(s) preenchida(s) pela IA (${failed} falhou). Revise antes de importar.`
+          : `${succeeded} foto(s) preenchida(s) pela IA! Revise os rascunhos e clique em Importar.`
+      );
+    } else {
+      showNotification(firstError || 'Não foi possível analisar as fotos com IA.', 'error');
+    }
+  };
+
+  const handleAnalyzeOneWithAi = async (item: DraftBulkItem) => {
+    if (!aiStatus?.enabled || isAnalyzingAi || isImporting || item.status === 'done') return;
+    setIsAnalyzingAi(true);
+    setAiProgressText(`Analisando "${item.fileName}" com IA...`);
+    setAiProgressPct(45);
+    const result = await analyzeSingleDraftItem(item);
+    setIsAnalyzingAi(false);
+    setAiProgressText('');
+    setAiProgressPct(0);
+    if (result.ok) {
+      showNotification(`Rascunho preenchido com IA (${result.suggestion.provider === 'muse' ? 'Meta Muse' : 'Gemini'}).`);
+    } else {
+      showNotification(result.error, 'error');
+    }
+  };
+
   const handleStartImport = async () => {
     const pendingItems = items.filter((it) => it.status !== 'done');
-    if (pendingItems.length === 0 || isImporting) return;
+    if (pendingItems.length === 0 || isImporting || isAnalyzingAi) return;
     setIsImporting(true);
     setCompletedCount(null);
     setImportErrorBanner(null);
@@ -343,6 +509,8 @@ export const BulkPhotoProductImporter: React.FC<BulkPhotoProductImporterProps> =
         name: string;
         categoryId: string;
         imageUrl: string;
+        description?: string;
+        fabricDetails?: string;
         colorName: string;
         colorHex: string;
         priceCents: number;
@@ -366,6 +534,12 @@ export const BulkPhotoProductImporter: React.FC<BulkPhotoProductImporterProps> =
 
       try {
         const compressedBase64 = await compressImageToDataUrl(item.file, 1000, 0.82);
+        const mediaTags = Array.from(
+          new Set([
+            ...(isTestBatch ? ['live-teste', 'lote'] : ['lote']),
+            ...(item.tags || []).slice(0, 4),
+          ])
+        );
         const upRes = await authFetch('/api/v1/admin/media/upload', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -374,7 +548,7 @@ export const BulkPhotoProductImporter: React.FC<BulkPhotoProductImporterProps> =
             dataBase64: compressedBase64,
             folder: 'Geral',
             altText: item.name,
-            tags: isTestBatch ? ['live-teste', 'lote'] : ['lote'],
+            tags: mediaTags,
           }),
         });
         const upJson = await upRes.json();
@@ -396,6 +570,10 @@ export const BulkPhotoProductImporter: React.FC<BulkPhotoProductImporterProps> =
             name: item.name.trim() || `Peça Live #${i + 1}`,
             categoryId: item.categoryId,
             imageUrl: uploadedUrl,
+            ...(item.description?.trim() ? { description: item.description.trim().slice(0, 500) } : {}),
+            ...(item.fabricDetails?.trim()
+              ? { fabricDetails: item.fabricDetails.trim().slice(0, 240) }
+              : {}),
             colorName: item.colorName,
             colorHex: item.colorHex,
             priceCents,
@@ -493,7 +671,7 @@ export const BulkPhotoProductImporter: React.FC<BulkPhotoProductImporterProps> =
           </div>
           <button
             type="button"
-            disabled={isImporting}
+            disabled={isImporting || isAnalyzingAi}
             onClick={onClose}
             className="p-1.5 text-zinc-400 hover:text-white cursor-pointer disabled:opacity-40"
           >
@@ -624,9 +802,9 @@ export const BulkPhotoProductImporter: React.FC<BulkPhotoProductImporterProps> =
                 {items.length > 0 && (
                   <button
                     type="button"
-                    disabled={isImporting}
+                    disabled={isImporting || isAnalyzingAi}
                     onClick={handleRegenerateAll}
-                    className="px-2.5 py-1 bg-white hover:bg-zinc-100 border border-zinc-300 text-zinc-800 text-[11px] font-bold rounded-xs flex items-center gap-1 cursor-pointer"
+                    className="px-2.5 py-1 bg-white hover:bg-zinc-100 border border-zinc-300 text-zinc-800 text-[11px] font-bold rounded-xs flex items-center gap-1 cursor-pointer disabled:opacity-40"
                   >
                     <RefreshCw className="w-3 h-3" />
                     <span>Aplicar Regras na Lista</span>
@@ -707,6 +885,124 @@ export const BulkPhotoProductImporter: React.FC<BulkPhotoProductImporterProps> =
             </p>
           </div>
 
+          {/* Barra de Preenchimento por Visão IA (Meta Muse / Gemini Vision) */}
+          {aiStatus && (
+            <div
+              className={`border rounded-xs p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${
+                aiStatus.enabled
+                  ? 'bg-zinc-950 text-white border-zinc-800'
+                  : 'bg-zinc-50 text-zinc-600 border-zinc-200'
+              }`}
+            >
+              <div className="flex items-start gap-2.5 min-w-0">
+                <Wand2
+                  className={`w-4 h-4 shrink-0 mt-0.5 ${
+                    aiStatus.enabled ? 'text-amber-400' : 'text-zinc-400'
+                  }`}
+                />
+                <div className="min-w-0">
+                  <div className="text-xs font-bold flex flex-wrap items-center gap-2">
+                    <span>Preenchimento automático por Visão IA</span>
+                    {aiStatus.enabled ? (
+                      <span className="px-1.5 py-0.5 bg-zinc-800 border border-zinc-700 text-amber-300 text-[10px] font-mono uppercase rounded-xs">
+                        {aiStatus.providerLabel}
+                      </span>
+                    ) : (
+                      <span className="px-1.5 py-0.5 bg-zinc-200 text-zinc-700 text-[10px] font-mono uppercase rounded-xs">
+                        Desligado no servidor
+                      </span>
+                    )}
+                  </div>
+                  <p
+                    className={`text-[11px] mt-0.5 ${
+                      aiStatus.enabled ? 'text-zinc-400' : 'text-zinc-500'
+                    }`}
+                  >
+                    {aiStatus.enabled
+                      ? 'Analisa 1 foto por vez e preenche nome, descrição, cor, tecido e categoria como rascunho. Nada é salvo antes da sua revisão.'
+                      : aiStatus.reason ||
+                        'O importador segue funcionando normalmente com as regras locais de nome, cor e preço.'}
+                  </p>
+                </div>
+              </div>
+
+              {aiStatus.enabled && (
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {aiStatus.availableProviders.muse && aiStatus.availableProviders.gemini && (
+                    <select
+                      disabled={isAnalyzingAi || isImporting}
+                      value={preferredProvider}
+                      onChange={(e) =>
+                        setPreferredProvider(e.target.value as 'auto' | 'muse' | 'gemini')
+                      }
+                      className="px-2 py-1.5 bg-zinc-900 border border-zinc-700 text-white text-[11px] font-semibold rounded-xs"
+                      title="Escolher motor de análise visual"
+                    >
+                      <option value="auto">Automático ({aiStatus.providerLabel})</option>
+                      <option value="muse">Meta Muse</option>
+                      <option value="gemini">Gemini Vision</option>
+                    </select>
+                  )}
+
+                  {isAnalyzingAi ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        aiAbortRef.current = true;
+                      }}
+                      className="px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white text-[11px] font-black uppercase tracking-wider rounded-xs flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Square className="w-3 h-3 fill-current" />
+                      <span>Parar análise</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={
+                        isImporting ||
+                        items.filter((it) => it.status !== 'done').length === 0
+                      }
+                      onClick={handleAnalyzeBatchWithAi}
+                      className="px-3 py-1.5 bg-amber-400 hover:bg-amber-300 text-zinc-950 text-[11px] font-black uppercase tracking-wider rounded-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>
+                        {(() => {
+                          const pendingNotAnalyzed = items.filter(
+                            (it) => it.status !== 'done' && !it.aiAnalyzed
+                          ).length;
+                          const pendingAll = items.filter((it) => it.status !== 'done').length;
+                          if (pendingAll === 0) return 'Analisar fotos com IA';
+                          if (pendingNotAnalyzed === 0) return `Reanalisar ${pendingAll} com IA`;
+                          return `Analisar ${pendingNotAnalyzed} foto${pendingNotAnalyzed > 1 ? 's' : ''} com IA`;
+                        })()}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Barra de progresso da análise IA */}
+          {isAnalyzingAi && (
+            <div className="bg-zinc-900 text-white p-3 rounded-xs space-y-1.5 border border-zinc-800">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-bold flex items-center gap-2">
+                  <Sparkles className="w-3.5 h-3.5 text-amber-400 animate-pulse" />
+                  {aiProgressText || 'Analisando fotos com IA...'}
+                </span>
+                <span className="font-mono font-black text-amber-400">{aiProgressPct}%</span>
+              </div>
+              <div className="w-full h-1.5 bg-zinc-800 rounded-xs overflow-hidden">
+                <div
+                  className="h-full bg-amber-400 transition-all duration-150"
+                  style={{ width: `${aiProgressPct}%` }}
+                />
+              </div>
+            </div>
+          )}
+
           {/* Barra de progresso */}
           {isImporting && (
             <div className="bg-zinc-950 text-white p-3.5 rounded-xs space-y-2">
@@ -773,7 +1069,7 @@ export const BulkPhotoProductImporter: React.FC<BulkPhotoProductImporterProps> =
                 </span>
                 <button
                   type="button"
-                  disabled={isImporting}
+                  disabled={isImporting || isAnalyzingAi}
                   onClick={handleClearDrafts}
                   className="text-[11px] font-bold text-zinc-500 hover:text-red-600 underline cursor-pointer disabled:opacity-40"
                 >
@@ -785,96 +1081,159 @@ export const BulkPhotoProductImporter: React.FC<BulkPhotoProductImporterProps> =
                 {items.map((it, idx) => (
                   <div
                     key={it.localId}
-                    className={`p-2.5 flex flex-wrap sm:flex-nowrap items-center gap-2.5 text-xs ${
+                    className={`p-2.5 space-y-2 text-xs ${
                       it.status === 'done'
                         ? 'bg-emerald-50/50'
                         : it.status === 'error'
                         ? 'bg-red-50/60'
+                        : it.aiAnalyzing
+                        ? 'bg-amber-50/50'
                         : 'bg-white'
                     }`}
                   >
-                    <span className="text-[10px] font-mono text-zinc-400 w-6 text-right shrink-0">
-                      #{idx + 1}
-                    </span>
-                    <img
-                      src={it.previewUrl}
-                      alt={it.name}
-                      className="w-10 h-12 object-cover rounded-xs border border-zinc-200 shrink-0"
-                    />
-                    <input
-                      type="text"
-                      disabled={isImporting || it.status === 'done'}
-                      value={it.name}
-                      onChange={(e) => handleUpdateItem(it.localId, { name: e.target.value })}
-                      className="flex-1 min-w-[160px] px-2 py-1 border border-zinc-300 rounded-xs text-xs font-semibold"
-                    />
-                    <select
-                      disabled={isImporting || it.status === 'done'}
-                      value={it.categoryId}
-                      onChange={(e) => handleUpdateItem(it.localId, { categoryId: e.target.value })}
-                      className="px-2 py-1 border border-zinc-300 rounded-xs text-[11px] bg-white max-w-[125px]"
-                    >
-                      {validCategories.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name}
-                        </option>
-                      ))}
-                    </select>
-                    <div className="flex items-center gap-1 shrink-0">
-                      <span className="text-[10px] text-zinc-500">R$</span>
-                      <input
-                        type="number"
-                        step="0.10"
-                        disabled={isImporting || it.status === 'done'}
-                        value={it.priceReais}
-                        onChange={(e) => {
-                          const nextPrice = Number(e.target.value);
-                          handleUpdateItem(it.localId, {
-                            priceReais: nextPrice,
-                            promoPriceReais:
-                              promoPercent > 0
-                                ? Number((nextPrice * (1 - promoPercent / 100)).toFixed(2))
-                                : null,
-                            costReais: Number((nextPrice * (costRatioPercent / 100)).toFixed(2)),
-                          });
-                        }}
-                        className="w-20 px-1.5 py-1 border border-zinc-300 rounded-xs font-mono text-xs"
-                        title="Preço cheio (R$)"
+                    <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5">
+                      <span className="text-[10px] font-mono text-zinc-400 w-6 text-right shrink-0">
+                        #{idx + 1}
+                      </span>
+                      <img
+                        src={it.previewUrl}
+                        alt={it.name}
+                        className="w-10 h-12 object-cover rounded-xs border border-zinc-200 shrink-0"
                       />
-                    </div>
-                    <span
-                      className="text-[10px] font-mono text-zinc-500 w-24 shrink-0 hidden md:inline"
-                      title="Preço promocional e custo fictício"
-                    >
-                      {it.promoPriceReais ? formatBRL(Math.round(it.promoPriceReais * 100)) : 'Sem promo'}
-                    </span>
+                      <input
+                        type="text"
+                        disabled={isImporting || isAnalyzingAi || it.status === 'done'}
+                        value={it.name}
+                        onChange={(e) => handleUpdateItem(it.localId, { name: e.target.value })}
+                        className="flex-1 min-w-[160px] px-2 py-1 border border-zinc-300 rounded-xs text-xs font-semibold"
+                      />
+                      <select
+                        disabled={isImporting || isAnalyzingAi || it.status === 'done'}
+                        value={it.categoryId}
+                        onChange={(e) => handleUpdateItem(it.localId, { categoryId: e.target.value })}
+                        className="px-2 py-1 border border-zinc-300 rounded-xs text-[11px] bg-white max-w-[125px]"
+                      >
+                        {validCategories.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name}
+                          </option>
+                        ))}
+                      </select>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <span className="text-[10px] text-zinc-500">R$</span>
+                        <input
+                          type="number"
+                          step="0.10"
+                          disabled={isImporting || isAnalyzingAi || it.status === 'done'}
+                          value={it.priceReais}
+                          onChange={(e) => {
+                            const nextPrice = Number(e.target.value);
+                            handleUpdateItem(it.localId, {
+                              priceReais: nextPrice,
+                              promoPriceReais:
+                                promoPercent > 0
+                                  ? Number((nextPrice * (1 - promoPercent / 100)).toFixed(2))
+                                  : null,
+                              costReais: Number((nextPrice * (costRatioPercent / 100)).toFixed(2)),
+                            });
+                          }}
+                          className="w-20 px-1.5 py-1 border border-zinc-300 rounded-xs font-mono text-xs"
+                          title="Preço cheio (R$)"
+                        />
+                      </div>
+                      <span
+                        className="text-[10px] font-mono text-zinc-500 w-24 shrink-0 hidden md:inline"
+                        title="Preço promocional e custo fictício"
+                      >
+                        {it.promoPriceReais ? formatBRL(Math.round(it.promoPriceReais * 100)) : 'Sem promo'}
+                      </span>
 
-                    <div className="w-16 flex items-center justify-end shrink-0">
-                      {it.status === 'done' ? (
-                        <span className="px-1.5 py-0.5 bg-emerald-600 text-white text-[10px] font-bold rounded-xs flex items-center gap-0.5">
-                          <Check className="w-3 h-3" /> OK
-                        </span>
-                      ) : it.status === 'error' ? (
-                        <span
-                          className="text-red-600 flex items-center gap-0.5 text-[10px] font-bold"
-                          title={it.errorText}
-                        >
-                          <AlertCircle className="w-3.5 h-3.5" /> Erro
-                        </span>
-                      ) : it.status === 'uploading' ? (
-                        <span className="text-[10px] font-mono text-amber-600 font-bold">...</span>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled={isImporting}
-                          onClick={() => handleRemoveItem(it.localId)}
-                          className="p-1 text-zinc-400 hover:text-red-600 cursor-pointer"
-                          title="Remover foto"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      )}
+                      <div className="w-20 flex items-center justify-end gap-1 shrink-0">
+                        {it.status === 'done' ? (
+                          <span className="px-1.5 py-0.5 bg-emerald-600 text-white text-[10px] font-bold rounded-xs flex items-center gap-0.5">
+                            <Check className="w-3 h-3" /> OK
+                          </span>
+                        ) : it.status === 'error' ? (
+                          <span
+                            className="text-red-600 flex items-center gap-0.5 text-[10px] font-bold"
+                            title={it.errorText}
+                          >
+                            <AlertCircle className="w-3.5 h-3.5" /> Erro
+                          </span>
+                        ) : it.status === 'uploading' || it.aiAnalyzing ? (
+                          <span className="text-[10px] font-mono text-amber-600 font-bold">
+                            {it.aiAnalyzing ? 'IA...' : '...'}
+                          </span>
+                        ) : (
+                          <>
+                            {aiStatus?.enabled && (
+                              <button
+                                type="button"
+                                disabled={isImporting || isAnalyzingAi}
+                                onClick={() => handleAnalyzeOneWithAi(it)}
+                                className="p-1 text-zinc-500 hover:text-amber-600 cursor-pointer disabled:opacity-40"
+                                title={
+                                  it.aiAnalyzed
+                                    ? 'Reanalisar esta foto com IA'
+                                    : 'Preencher esta foto com IA'
+                                }
+                              >
+                                <Wand2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={isImporting || isAnalyzingAi}
+                              onClick={() => handleRemoveItem(it.localId)}
+                              className="p-1 text-zinc-400 hover:text-red-600 cursor-pointer disabled:opacity-40"
+                              title="Remover foto"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </>
+                        )}
+                      </div>
                     </div>
+
+                    {it.aiAnalyzed && (
+                      <div className="pl-8 sm:pl-16 flex flex-col gap-1.5">
+                        <div className="flex flex-wrap items-center gap-2 text-[10px] text-zinc-600">
+                          <span className="px-1.5 py-0.5 bg-amber-100 text-amber-900 font-bold uppercase rounded-xs">
+                            IA · {it.aiProvider === 'muse' ? 'Meta Muse' : 'Gemini'}
+                            {typeof it.aiConfidence === 'number'
+                              ? ` · ${Math.round(it.aiConfidence * 100)}%`
+                              : ''}
+                          </span>
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 bg-zinc-100 border border-zinc-200 rounded-xs">
+                            <span
+                              className="w-2.5 h-2.5 rounded-xs border border-zinc-300 inline-block"
+                              style={{ backgroundColor: it.colorHex }}
+                            />
+                            <span>{it.colorName}</span>
+                          </span>
+                          {it.fabricDetails && (
+                            <span className="px-1.5 py-0.5 bg-zinc-100 border border-zinc-200 rounded-xs truncate max-w-[260px]">
+                              {it.fabricDetails}
+                            </span>
+                          )}
+                          {it.aiNotes && (
+                            <span className="text-zinc-400 truncate max-w-[240px]" title={it.aiNotes}>
+                              {it.aiNotes}
+                            </span>
+                          )}
+                        </div>
+                        <input
+                          type="text"
+                          disabled={isImporting || isAnalyzingAi || it.status === 'done'}
+                          value={it.description || ''}
+                          onChange={(e) =>
+                            handleUpdateItem(it.localId, { description: e.target.value })
+                          }
+                          placeholder="Descrição sugerida pela IA..."
+                          className="w-full px-2 py-1 border border-zinc-200 bg-zinc-50 focus:bg-white rounded-xs text-[11px] text-zinc-700"
+                        />
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
@@ -892,7 +1251,7 @@ export const BulkPhotoProductImporter: React.FC<BulkPhotoProductImporterProps> =
           <div className="flex items-center gap-2">
             <button
               type="button"
-              disabled={isImporting}
+              disabled={isImporting || isAnalyzingAi}
               onClick={onClose}
               className="px-4 py-2 border border-zinc-300 bg-white hover:bg-zinc-100 text-zinc-800 text-xs font-bold rounded-xs cursor-pointer disabled:opacity-40"
             >
@@ -900,7 +1259,7 @@ export const BulkPhotoProductImporter: React.FC<BulkPhotoProductImporterProps> =
             </button>
             <button
               type="button"
-              disabled={isImporting || items.length === 0}
+              disabled={isImporting || isAnalyzingAi || items.length === 0}
               onClick={handleStartImport}
               className="px-5 py-2 bg-zinc-950 hover:bg-black text-white text-xs font-black uppercase tracking-wider rounded-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
             >

@@ -101,6 +101,61 @@ export const LiveDirectorPanel: React.FC<LiveDirectorPanelProps> = ({
     connectedListeners: 0,
   });
 
+  // Pausa rápida de automação externa (chaves com escopo live:operate)
+  const [liveAutoState, setLiveAutoState] = useState<{
+    paused: boolean;
+    activeLiveOperateTokensCount: number;
+  }>({ paused: false, activeLiveOperateTokensCount: 0 });
+  const [togglingLiveAuto, setTogglingLiveAuto] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    authFetch('/api/v1/admin/integrations/live-status')
+      .then((r) => r.json())
+      .then((json) => {
+        if (active && json.success && json.data) {
+          setLiveAutoState({
+            paused: Boolean(json.data.paused),
+            activeLiveOperateTokensCount: Number(json.data.activeLiveOperateTokensCount || 0),
+          });
+        }
+      })
+      .catch(() => {
+        // Ignora silenciosamente se indisponível
+      });
+    return () => {
+      active = false;
+    };
+  }, [authFetch]);
+
+  const handleToggleLiveAutomationPause = async () => {
+    setTogglingLiveAuto(true);
+    try {
+      const nextPaused = !liveAutoState.paused;
+      const res = await authFetch('/api/v1/admin/integrations/live-pause', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ paused: nextPaused }),
+      });
+      const json = await res.json();
+      if (json.success && json.data) {
+        setLiveAutoState({
+          paused: Boolean(json.data.paused),
+          activeLiveOperateTokensCount: Number(json.data.activeLiveOperateTokensCount || 0),
+        });
+        showNotification(
+          nextPaused
+            ? 'Automação externa pausada nesta Live. Você está 100% no comando manual.'
+            : 'Automação externa retomada nesta Live.'
+        );
+      }
+    } catch {
+      showNotification('Erro ao alternar pausa da automação.', 'error');
+    } finally {
+      setTogglingLiveAuto(false);
+    }
+  };
+
   // Config geral
   const [titleInput, setTitleInput] = useState(liveSession?.title || '');
   const [youtubeUrlInput, setYoutubeUrlInput] = useState(
@@ -917,6 +972,32 @@ export const LiveDirectorPanel: React.FC<LiveDirectorPanelProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {(liveAutoState.activeLiveOperateTokensCount > 0 || liveAutoState.paused) && (
+              <button
+                type="button"
+                disabled={togglingLiveAuto}
+                onClick={handleToggleLiveAutomationPause}
+                className={`px-3 py-2 rounded-xs text-xs font-semibold border flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-50 ${
+                  liveAutoState.paused
+                    ? 'bg-amber-500/20 border-amber-400/60 text-amber-200 hover:bg-amber-500/30'
+                    : 'bg-zinc-900 border-emerald-500/50 text-emerald-300 hover:bg-zinc-800'
+                }`}
+                title="Pausar ou retomar ações automáticas de chaves com permissão live:operate"
+              >
+                {liveAutoState.paused ? (
+                  <>
+                    <Play className="w-3.5 h-3.5" />
+                    <span>Automação pausada</span>
+                  </>
+                ) : (
+                  <>
+                    <Pause className="w-3.5 h-3.5" />
+                    <span>Automação ativa</span>
+                  </>
+                )}
+              </button>
+            )}
+
             {scenes.length > 0 && (
               <button
                 type="button"

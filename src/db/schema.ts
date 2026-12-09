@@ -18,6 +18,7 @@ import type {
   AchadinhoDestinationType,
   LiveHighlightKind,
 } from '../shared/domain/liveHighlight.ts';
+import type { AiVisionRuntimeSettings, IntegrationScope } from '../shared/domain/integrations.ts';
 
 export type UserRole = 'OWNER' | 'EDITOR' | 'OPERATOR' | 'CUSTOMER';
 
@@ -50,6 +51,7 @@ export interface StoreSettingsConfig {
   }[];
   embeddingSettings?: EmbeddingConfig;
   pricingProtection?: PricingProtectionConfig;
+  aiVisionSettings?: AiVisionRuntimeSettings;
 }
 
 export interface SizeChartTemplate {
@@ -552,4 +554,24 @@ export const productEmbeddings = pgTable('product_embeddings', {
   errorMessage: text('error_message'),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });
+
+export const integrationTokens = pgTable('integration_tokens', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  tokenPrefix: text('token_prefix').notNull(),
+  tokenHash: text('token_hash').notNull().unique(),
+  scopes: jsonb('scopes').$type<IntegrationScope[]>().notNull().default([]),
+  isActive: boolean('is_active').notNull().default(true),
+  isPaused: boolean('is_paused').notNull().default(false),
+  rateLimitPerMinute: integer('rate_limit_per_minute').notNull().default(60),
+  usageCount: integer('usage_count').notNull().default(0),
+  lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+  lastUsedIp: text('last_used_ip'),
+  expiresAt: timestamp('expires_at', { withTimezone: true }),
+  revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  createdBy: text('created_by'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
 

@@ -399,6 +399,25 @@ CREATE TABLE IF NOT EXISTS product_embeddings (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS integration_tokens (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  token_prefix TEXT NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  scopes JSONB NOT NULL DEFAULT '[]'::jsonb,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  is_paused BOOLEAN NOT NULL DEFAULT FALSE,
+  rate_limit_per_minute INTEGER NOT NULL DEFAULT 60 CHECK (rate_limit_per_minute >= 5 AND rate_limit_per_minute <= 240),
+  usage_count INTEGER NOT NULL DEFAULT 0 CHECK (usage_count >= 0),
+  last_used_at TIMESTAMPTZ,
+  last_used_ip TEXT,
+  expires_at TIMESTAMPTZ,
+  revoked_at TIMESTAMPTZ,
+  created_by TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 CREATE INDEX IF NOT EXISTS idx_products_category_active ON products(category_id, is_active);
 CREATE INDEX IF NOT EXISTS idx_variants_product ON product_variants(product_id);
 CREATE INDEX IF NOT EXISTS idx_orders_user ON orders(user_id, created_at DESC);
@@ -413,6 +432,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_wishlist_user_product ON wishlist_items(us
 CREATE INDEX IF NOT EXISTS idx_product_embeddings_status ON product_embeddings(status);
 CREATE INDEX IF NOT EXISTS idx_achadinhos_published ON achadinhos(is_published, is_active, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_achadinhos_clicks ON achadinhos(click_count DESC);
+CREATE INDEX IF NOT EXISTS idx_integration_tokens_hash ON integration_tokens(token_hash);
+CREATE INDEX IF NOT EXISTS idx_integration_tokens_active ON integration_tokens(is_active, is_paused);
 `;
 
 export async function ensureDatabaseReady(): Promise<void> {

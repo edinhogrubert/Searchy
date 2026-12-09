@@ -4,7 +4,7 @@ import { and, desc, eq, or, sql } from 'drizzle-orm';
 import { ZodError } from 'zod';
 import { db } from '../../db/index.ts';
 import * as schema from '../../db/schema.ts';
-import { requireRole } from '../middleware/auth.middleware.ts';
+import { requireStaffOrScope } from '../middleware/auth.middleware.ts';
 import { sendError, sendSuccess } from '../../shared/presentation/response.ts';
 import { AppError } from '../../shared/domain/result.ts';
 import {
@@ -19,6 +19,12 @@ import {
   updateAchadinhoSchema,
 } from '../../shared/domain/liveHighlight.ts';
 import { extractLinkMetadata } from '../services/linkMetadata.service.ts';
+import {
+  computeAuditDiff,
+  extractAuditActorMeta,
+  getAuditActorId,
+  recordAuditEntry,
+} from '../services/audit.service.ts';
 
 export const achadinhosRouter = Router();
 
@@ -71,26 +77,17 @@ function serializeAchadinho(row: typeof schema.achadinhos.$inferSelect): Achadin
   };
 }
 
-async function recordAchadinhoAudit(
-  actorId: string | null,
-  action: string,
-  entityId: string,
-  oldValue: unknown,
-  newValue: unknown,
-  ipAddress?: string
-) {
-  await db.insert(schema.auditLogs).values({
-    id: `aud-${crypto.randomUUID().slice(0, 12)}`,
-    actorId,
-    action,
-    entityType: 'Achadinho',
-    entityId,
-    oldValue: oldValue ?? null,
-    newValue: newValue ?? null,
-    ipAddress: ipAddress || null,
-    createdAt: new Date(),
-  });
-}
+const ACHADINHO_AUDITED_FIELDS = [
+  'code',
+  'title',
+  'description',
+  'categoryTag',
+  'priceLabel',
+  'sourceLabel',
+  'couponCode',
+  'destinationType',
+  'destinationUrl',
+] as const;
 
 // ==========================================
 // ROTAS PÚBLICAS — /achadinhos
@@ -264,7 +261,10 @@ achadinhosRouter.get(
 
 achadinhosRouter.get(
   '/admin/achadinhos',
-  requireRole('OWNER', 'EDITOR', 'OPERATOR'),
+  requireStaffOrScope(
+    ['OWNER', 'EDITOR', 'OPERATOR'],
+    ['achadinhos:write', 'catalog:read', 'live:prepare', 'live:operate']
+  ),
   asyncHandler(async (_req, res) => {
     const rows = await db
       .select()
@@ -291,7 +291,7 @@ achadinhosRouter.get(
 
 achadinhosRouter.post(
   '/admin/achadinhos/fetch-metadata',
-  requireRole('OWNER', 'EDITOR'),
+  requireStaffOrScope(['OWNER', 'EDITOR'], 'achadinhos:write'),
   asyncHandler(async (req, res) => {
     const parsed = fetchLinkMetadataSchema.parse(req.body || {});
     const result = await extractLinkMetadata(parsed.url);
@@ -301,68 +301,87 @@ achadinhosRouter.post(
 
 achadinhosRouter.post(
   '/admin/achadinhos',
-  requireRole('OWNER', 'EDITOR'),
+  requireStaffOrScope(['OWNER', 'EDITOR'], 'achadinhos:write'),
   asyncHandler(async (req, res) => {
     const parsed = createAchadinhoSchema.parse(req.body || {});
 
-    const existingCodes = await db
-      .select({ code: schema.achadinhos.code })
-      .from(schema.achadinhos);
-    const codeSet = new Set(existingCodes.map((r) => r.code));
+    const created = await db.transaction(async (tx) => {
+      const existingCodes = await tx
+        .select({ code: schema.achadinhos.code })
+        .from(schema.achadinhos);
+      const codeSet = new Set(existingCodes.map((r) => r.code));
 
-    let finalCode = parsed.code;
-    if (!finalCode) {
-      finalCode = suggestNextAchadinhoCode(existingCodes.map((r) => r.code));
-      while (codeSet.has(finalCode)) {
-        const numeric = Number.parseInt(finalCode, 10);
-        finalCode = Number.isFinite(numeric)
-          ? String(numeric + 1).padStart(3, '0')
-          : `${finalCode}-${crypto.randomUUID().slice(0, 3).toUpperCase()}`;
+      let finalCode = parsed.code;
+      if (!finalCode) {
+        finalCode = suggestNextAchadinhoCode(existingCodes.map((r) => r.code));
+        while (codeSet.has(finalCode)) {
+          const numeric = Number.parseInt(finalCode, 10);
+          finalCode = Number.isFinite(numeric)
+            ? String(numeric + 1).padStart(3, '0')
+            : `${finalCode}-${crypto.randomUUID().slice(0, 3).toUpperCase()}`;
+        }
+      } else if (codeSet.has(finalCode)) {
+        throw AppError.conflict(
+          `Já existe um achadinho cadastrado com o código #${finalCode}.`
+        );
       }
-    } else if (codeSet.has(finalCode)) {
-      return sendError(
-        res,
-        AppError.conflict(`Já existe um achadinho cadastrado com o código #${finalCode}.`)
+
+      const sourceLabel =
+        parsed.sourceLabel.trim() || detectPartnerSourceLabel(parsed.destinationUrl);
+      const now = new Date();
+      const id = `ach-${crypto.randomUUID().slice(0, 10)}`;
+
+      const [row] = await tx
+        .insert(schema.achadinhos)
+        .values({
+          id,
+          code: finalCode,
+          title: parsed.title,
+          description: parsed.description,
+          categoryTag: parsed.categoryTag,
+          imageUrl: parsed.imageUrl,
+          priceLabel: parsed.priceLabel,
+          sourceLabel,
+          couponCode: parsed.couponCode,
+          destinationType: parsed.destinationType,
+          destinationUrl: parsed.destinationUrl,
+          clickCount: 0,
+          liveClickCount: 0,
+          pageClickCount: 0,
+          isPublished: parsed.isPublished,
+          isActive: parsed.isActive,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .returning();
+
+      await recordAuditEntry(
+        tx,
+        getAuditActorId(req),
+        'ACHADINHO_CREATED',
+        'Achadinho',
+        row.id,
+        null,
+        {
+          code: row.code,
+          title: row.title,
+          sourceLabel: row.sourceLabel,
+          priceLabel: row.priceLabel || null,
+          couponCode: row.couponCode || null,
+          isPublished: row.isPublished,
+          isActive: row.isActive,
+          hasImage: Boolean(row.imageUrl),
+        },
+        req.ip,
+        {
+          ...extractAuditActorMeta(req),
+          itemId: row.id,
+          outcome: 'SUCCESS',
+        }
       );
-    }
 
-    const sourceLabel =
-      parsed.sourceLabel.trim() || detectPartnerSourceLabel(parsed.destinationUrl);
-    const now = new Date();
-    const id = `ach-${crypto.randomUUID().slice(0, 10)}`;
-
-    const [created] = await db
-      .insert(schema.achadinhos)
-      .values({
-        id,
-        code: finalCode,
-        title: parsed.title,
-        description: parsed.description,
-        categoryTag: parsed.categoryTag,
-        imageUrl: parsed.imageUrl,
-        priceLabel: parsed.priceLabel,
-        sourceLabel,
-        couponCode: parsed.couponCode,
-        destinationType: parsed.destinationType,
-        destinationUrl: parsed.destinationUrl,
-        clickCount: 0,
-        liveClickCount: 0,
-        pageClickCount: 0,
-        isPublished: parsed.isPublished,
-        isActive: parsed.isActive,
-        createdAt: now,
-        updatedAt: now,
-      })
-      .returning();
-
-    await recordAchadinhoAudit(
-      req.authUser?.id || null,
-      'ACHADINHO_CREATED',
-      created.id,
-      null,
-      { code: created.code, title: created.title, sourceLabel: created.sourceLabel },
-      req.ip
-    );
+      return row;
+    });
 
     return sendSuccess(res, serializeAchadinho(created), 201);
   })
@@ -370,48 +389,46 @@ achadinhosRouter.post(
 
 achadinhosRouter.put(
   '/admin/achadinhos/:id',
-  requireRole('OWNER', 'EDITOR'),
+  requireStaffOrScope(['OWNER', 'EDITOR'], 'achadinhos:write'),
   asyncHandler(async (req, res) => {
     const id = String(req.params.id || '').trim();
     if (!id) {
       return sendError(res, AppError.validation('Identificador do achadinho ausente.'));
     }
 
-    const [existing] = await db
-      .select()
-      .from(schema.achadinhos)
-      .where(eq(schema.achadinhos.id, id))
-      .limit(1);
-
-    if (!existing) {
-      return sendError(res, AppError.notFound('Achadinho', id));
-    }
-
     const parsed = updateAchadinhoSchema.parse(req.body || {});
 
-    if (parsed.code && parsed.code !== existing.code) {
-      const [conflict] = await db
-        .select({ id: schema.achadinhos.id })
+    const updated = await db.transaction(async (tx) => {
+      const [existing] = await tx
+        .select()
         .from(schema.achadinhos)
-        .where(eq(schema.achadinhos.code, parsed.code))
+        .where(eq(schema.achadinhos.id, id))
         .limit(1);
-      if (conflict && conflict.id !== id) {
-        return sendError(
-          res,
-          AppError.conflict(`Já existe um achadinho cadastrado com o código #${parsed.code}.`)
-        );
+
+      if (!existing) {
+        throw AppError.notFound('Achadinho', id);
       }
-    }
 
-    const nextDestinationUrl = parsed.destinationUrl ?? existing.destinationUrl;
-    const nextSourceLabel =
-      parsed.sourceLabel !== undefined
-        ? parsed.sourceLabel.trim() || detectPartnerSourceLabel(nextDestinationUrl)
-        : existing.sourceLabel;
+      if (parsed.code && parsed.code !== existing.code) {
+        const [conflict] = await tx
+          .select({ id: schema.achadinhos.id })
+          .from(schema.achadinhos)
+          .where(eq(schema.achadinhos.code, parsed.code))
+          .limit(1);
+        if (conflict && conflict.id !== id) {
+          throw AppError.conflict(
+            `Já existe um achadinho cadastrado com o código #${parsed.code}.`
+          );
+        }
+      }
 
-    const [updated] = await db
-      .update(schema.achadinhos)
-      .set({
+      const nextDestinationUrl = parsed.destinationUrl ?? existing.destinationUrl;
+      const nextSourceLabel =
+        parsed.sourceLabel !== undefined
+          ? parsed.sourceLabel.trim() || detectPartnerSourceLabel(nextDestinationUrl)
+          : existing.sourceLabel;
+
+      const nextValues = {
         code: parsed.code ?? existing.code,
         title: parsed.title ?? existing.title,
         description: parsed.description ?? existing.description,
@@ -424,19 +441,109 @@ achadinhosRouter.put(
         destinationUrl: nextDestinationUrl,
         isPublished: parsed.isPublished ?? existing.isPublished,
         isActive: parsed.isActive ?? existing.isActive,
-        updatedAt: new Date(),
-      })
-      .where(eq(schema.achadinhos.id, id))
-      .returning();
+      };
 
-    await recordAchadinhoAudit(
-      req.authUser?.id || null,
-      'ACHADINHO_UPDATED',
-      updated.id,
-      { code: existing.code, title: existing.title, isPublished: existing.isPublished },
-      { code: updated.code, title: updated.title, isPublished: updated.isPublished },
-      req.ip
-    );
+      const contentDiff = computeAuditDiff(
+        existing as unknown as Record<string, unknown>,
+        nextValues as unknown as Record<string, unknown>,
+        ACHADINHO_AUDITED_FIELDS
+      );
+      const imageChanged = nextValues.imageUrl !== existing.imageUrl;
+      const publishedChanged = nextValues.isPublished !== existing.isPublished;
+      const activeChanged = nextValues.isActive !== existing.isActive;
+
+      // Proteção anti-duplicação (clique repetido sem mudança real)
+      if (!contentDiff.changed && !imageChanged && !publishedChanged && !activeChanged) {
+        return existing;
+      }
+
+      const [row] = await tx
+        .update(schema.achadinhos)
+        .set({
+          ...nextValues,
+          updatedAt: new Date(),
+        })
+        .where(eq(schema.achadinhos.id, id))
+        .returning();
+
+      const actorMeta = {
+        ...extractAuditActorMeta(req),
+        itemId: row.id,
+        outcome: 'SUCCESS' as const,
+      };
+
+      // Se o achadinho foi arquivado, limpa destaque ativo na live com estado explícito NONE
+      if (activeChanged && !row.isActive) {
+        await tx
+          .update(schema.liveSessions)
+          .set({
+            activeHighlightType: 'NONE',
+            activeAchadinhoId: null,
+            updatedAt: new Date(),
+          })
+          .where(eq(schema.liveSessions.activeAchadinhoId, row.id));
+
+        await recordAuditEntry(
+          tx,
+          getAuditActorId(req),
+          'ACHADINHO_ARCHIVED',
+          'Achadinho',
+          row.id,
+          { code: existing.code, isActive: existing.isActive },
+          { code: row.code, title: row.title, isActive: false },
+          req.ip,
+          actorMeta
+        );
+      }
+
+      if (publishedChanged) {
+        await recordAuditEntry(
+          tx,
+          getAuditActorId(req),
+          row.isPublished ? 'ACHADINHO_PUBLISHED' : 'ACHADINHO_UNPUBLISHED',
+          'Achadinho',
+          row.id,
+          { code: existing.code, isPublished: existing.isPublished },
+          { code: row.code, title: row.title, isPublished: row.isPublished },
+          req.ip,
+          actorMeta
+        );
+      }
+
+      if (contentDiff.changed || imageChanged || (activeChanged && row.isActive)) {
+        const oldPayload: Record<string, unknown> = {
+          code: existing.code,
+          ...contentDiff.oldDiff,
+        };
+        const newPayload: Record<string, unknown> = {
+          code: row.code,
+          ...contentDiff.newDiff,
+        };
+        if (imageChanged) {
+          oldPayload.hadImage = Boolean(existing.imageUrl);
+          newPayload.imageChanged = true;
+          newPayload.hasImage = Boolean(row.imageUrl);
+        }
+        if (activeChanged && row.isActive) {
+          oldPayload.isActive = false;
+          newPayload.isActive = true;
+        }
+
+        await recordAuditEntry(
+          tx,
+          getAuditActorId(req),
+          'ACHADINHO_UPDATED',
+          'Achadinho',
+          row.id,
+          oldPayload,
+          newPayload,
+          req.ip,
+          actorMeta
+        );
+      }
+
+      return row;
+    });
 
     return sendSuccess(res, serializeAchadinho(updated));
   })
@@ -444,43 +551,57 @@ achadinhosRouter.put(
 
 achadinhosRouter.delete(
   '/admin/achadinhos/:id',
-  requireRole('OWNER', 'EDITOR'),
+  requireStaffOrScope(['OWNER', 'EDITOR'], 'achadinhos:write'),
   asyncHandler(async (req, res) => {
     const id = String(req.params.id || '').trim();
     if (!id) {
       return sendError(res, AppError.validation('Identificador do achadinho ausente.'));
     }
 
-    const [existing] = await db
-      .select()
-      .from(schema.achadinhos)
-      .where(eq(schema.achadinhos.id, id))
-      .limit(1);
+    await db.transaction(async (tx) => {
+      const [existing] = await tx
+        .select()
+        .from(schema.achadinhos)
+        .where(eq(schema.achadinhos.id, id))
+        .limit(1);
 
-    if (!existing) {
-      return sendError(res, AppError.notFound('Achadinho', id));
-    }
+      if (!existing) {
+        throw AppError.notFound('Achadinho', id);
+      }
 
-    // Se este achadinho estiver destacado em alguma sessão de live, limpa com segurança
-    await db
-      .update(schema.liveSessions)
-      .set({
-        activeHighlightType: 'PRODUCT',
-        activeAchadinhoId: null,
-        updatedAt: new Date(),
-      })
-      .where(eq(schema.liveSessions.activeAchadinhoId, id));
+      // Se este achadinho estiver destacado em alguma sessão de live, limpa com estado explícito NONE
+      await tx
+        .update(schema.liveSessions)
+        .set({
+          activeHighlightType: 'NONE',
+          activeAchadinhoId: null,
+          updatedAt: new Date(),
+        })
+        .where(eq(schema.liveSessions.activeAchadinhoId, id));
 
-    await db.delete(schema.achadinhos).where(eq(schema.achadinhos.id, id));
+      await tx.delete(schema.achadinhos).where(eq(schema.achadinhos.id, id));
 
-    await recordAchadinhoAudit(
-      req.authUser?.id || null,
-      'ACHADINHO_DELETED',
-      id,
-      { code: existing.code, title: existing.title },
-      null,
-      req.ip
-    );
+      await recordAuditEntry(
+        tx,
+        getAuditActorId(req),
+        'ACHADINHO_ARCHIVED',
+        'Achadinho',
+        id,
+        {
+          code: existing.code,
+          title: existing.title,
+          sourceLabel: existing.sourceLabel,
+          isPublished: existing.isPublished,
+        },
+        { permanentlyRemoved: true },
+        req.ip,
+        {
+          ...extractAuditActorMeta(req),
+          itemId: id,
+          outcome: 'SUCCESS',
+        }
+      );
+    });
 
     return sendSuccess(res, { id, deleted: true });
   })
