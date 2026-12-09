@@ -908,7 +908,8 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
                 (totalRev > 0
                   ? Math.round((product.reviews.fitDistribution.LARGER / totalRev) * 100)
                   : 0);
-              const canModerateReviews = user?.role === 'OWNER' || user?.role === 'EDITOR';
+              const canModerateReviews =
+                user?.role === 'OWNER' || user?.role === 'MANAGER' || user?.role === 'EDITOR';
 
               return (
                 <div className="space-y-6">

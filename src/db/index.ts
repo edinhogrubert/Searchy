@@ -33,7 +33,7 @@ CREATE TABLE IF NOT EXISTS users (
   password_hash TEXT NOT NULL,
   cpf TEXT NOT NULL DEFAULT '',
   phone TEXT NOT NULL DEFAULT '',
-  role TEXT NOT NULL DEFAULT 'CUSTOMER' CHECK (role IN ('OWNER', 'EDITOR', 'OPERATOR', 'CUSTOMER')),
+  role TEXT NOT NULL DEFAULT 'CUSTOMER' CHECK (role IN ('OWNER', 'MANAGER', 'EDITOR', 'OPERATOR', 'CUSTOMER')),
   owner_claimed BOOLEAN NOT NULL DEFAULT FALSE,
   is_active BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -434,6 +434,24 @@ CREATE INDEX IF NOT EXISTS idx_achadinhos_published ON achadinhos(is_published, 
 CREATE INDEX IF NOT EXISTS idx_achadinhos_clicks ON achadinhos(click_count DESC);
 CREATE INDEX IF NOT EXISTS idx_integration_tokens_hash ON integration_tokens(token_hash);
 CREATE INDEX IF NOT EXISTS idx_integration_tokens_active ON integration_tokens(is_active, is_paused);
+
+DO $$
+DECLARE
+  c_name TEXT;
+BEGIN
+  FOR c_name IN
+    SELECT conname
+    FROM pg_constraint
+    WHERE conrelid = 'users'::regclass
+      AND contype = 'c'
+      AND pg_get_constraintdef(oid) LIKE '%role%'
+  LOOP
+    EXECUTE format('ALTER TABLE users DROP CONSTRAINT IF EXISTS %I', c_name);
+  END LOOP;
+  ALTER TABLE users
+    ADD CONSTRAINT users_role_check
+    CHECK (role IN ('OWNER', 'MANAGER', 'EDITOR', 'OPERATOR', 'CUSTOMER'));
+END $$;
 `;
 
 export async function ensureDatabaseReady(): Promise<void> {

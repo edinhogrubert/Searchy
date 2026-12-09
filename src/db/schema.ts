@@ -20,7 +20,7 @@ import type {
 } from '../shared/domain/liveHighlight.ts';
 import type { AiVisionRuntimeSettings, IntegrationScope } from '../shared/domain/integrations.ts';
 
-export type UserRole = 'OWNER' | 'EDITOR' | 'OPERATOR' | 'CUSTOMER';
+export type UserRole = 'OWNER' | 'MANAGER' | 'EDITOR' | 'OPERATOR' | 'CUSTOMER';
 
 export interface StoreSettingsConfig {
   storeName: string;

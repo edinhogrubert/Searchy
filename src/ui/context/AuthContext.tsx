@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
 
-export type AuthRole = 'OWNER' | 'EDITOR' | 'OPERATOR' | 'CUSTOMER';
+export type AuthRole = 'OWNER' | 'MANAGER' | 'EDITOR' | 'OPERATOR' | 'CUSTOMER';
 
 export interface AuthUser {
   id: string;
@@ -168,7 +168,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   const isStaff =
-    user?.role === 'OWNER' || user?.role === 'EDITOR' || user?.role === 'OPERATOR';
+    user?.role === 'OWNER' ||
+    user?.role === 'MANAGER' ||
+    user?.role === 'EDITOR' ||
+    user?.role === 'OPERATOR';
 
   return (
     <AuthContext.Provider

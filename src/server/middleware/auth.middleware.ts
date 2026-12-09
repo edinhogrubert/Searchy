@@ -102,6 +102,19 @@ export function requireAuth(req: Request, res: Response, next: NextFunction): vo
   next();
 }
 
+function isRoleAllowed(userRole: UserRole, allowedRoles: UserRole[]): boolean {
+  if (allowedRoles.includes(userRole)) return true;
+  // MANAGER tem RBAC quase total: acessa todas as operações de EDITOR e OPERATOR,
+  // mas nunca entra em rotas exclusivas de OWNER (usuários, chaves, variáveis/IA, auditoria).
+  if (
+    userRole === 'MANAGER' &&
+    (allowedRoles.includes('EDITOR') || allowedRoles.includes('OPERATOR'))
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export function requireRole(...allowedRoles: UserRole[]) {
   return (req: Request, res: Response, next: NextFunction): void => {
     if (!req.authUser) {
@@ -122,7 +135,7 @@ export function requireRole(...allowedRoles: UserRole[]) {
       );
       return;
     }
-    if (!allowedRoles.includes(req.authUser.role)) {
+    if (!isRoleAllowed(req.authUser.role, allowedRoles)) {
       sendError(
         res,
         new AppError(
@@ -146,7 +159,7 @@ export function requireStaffOrScope(
   return (req: Request, res: Response, next: NextFunction): void => {
     // 1. Sessão humana normal
     if (req.authUser) {
-      if (!allowedRoles.includes(req.authUser.role)) {
+      if (!isRoleAllowed(req.authUser.role, allowedRoles)) {
         sendError(
           res,
           new AppError(

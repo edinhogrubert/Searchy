@@ -2407,13 +2407,14 @@ apiRouter.post(
     if (
       parsed.includeLiveApiProbe &&
       req.authUser!.role !== 'OWNER' &&
+      req.authUser!.role !== 'MANAGER' &&
       req.authUser!.role !== 'EDITOR'
     ) {
       return sendError(
         res,
         new AppError(
           'FORBIDDEN',
-          'Apenas OWNER ou EDITOR podem disparar chamada real de teste à API Gemini.',
+          'Apenas OWNER, MANAGER ou EDITOR podem disparar chamada real de teste à API Gemini.',
           403
         )
       );
@@ -3809,7 +3810,7 @@ const createStaffSchema = z.object({
   name: z.string().trim().min(2, 'Nome obrigatório.'),
   email: z.string().trim().email('E-mail inválido.'),
   password: z.string().min(6, 'Senha deve ter pelo menos 6 caracteres.'),
-  role: z.enum(['OWNER', 'EDITOR', 'OPERATOR', 'CUSTOMER']),
+  role: z.enum(['OWNER', 'MANAGER', 'EDITOR', 'OPERATOR', 'CUSTOMER']),
 });
 
 apiRouter.post(
@@ -3873,7 +3874,7 @@ apiRouter.post(
 );
 
 const updateRoleSchema = z.object({
-  role: z.enum(['OWNER', 'EDITOR', 'OPERATOR', 'CUSTOMER']).optional(),
+  role: z.enum(['OWNER', 'MANAGER', 'EDITOR', 'OPERATOR', 'CUSTOMER']).optional(),
   isActive: z.boolean().optional(),
 });
 

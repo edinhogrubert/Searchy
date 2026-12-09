@@ -1267,7 +1267,9 @@ export const LiveDirectorPanel: React.FC<LiveDirectorPanelProps> = ({
               flashDiscount={flashDiscount}
               playbackMode={playbackMode}
               activeDirectLink={activeDirectLink}
-              canEditAchadinhos={user?.role === 'OWNER' || user?.role === 'EDITOR'}
+              canEditAchadinhos={
+                user?.role === 'OWNER' || user?.role === 'MANAGER' || user?.role === 'EDITOR'
+              }
               authFetch={authFetch}
               undoSnapshot={undoSnapshot}
               onUndoHighlight={handleUndoHighlight}
@@ -1483,7 +1485,9 @@ export const LiveDirectorPanel: React.FC<LiveDirectorPanelProps> = ({
           liveSession={liveSession}
           products={products}
           authFetch={authFetch}
-          canEditAchadinhos={user?.role === 'OWNER' || user?.role === 'EDITOR'}
+          canEditAchadinhos={
+            user?.role === 'OWNER' || user?.role === 'MANAGER' || user?.role === 'EDITOR'
+          }
           storeName={storeSettings?.storeName || 'Searchy'}
           onNotify={showNotification}
           onAchadinhosChanged={fetchAchadinhos}

@@ -150,7 +150,7 @@ export function verifyGuestOrderToken(token: string, orderId: string): boolean {
 }
 
 export function isStaffRole(role?: string | null): boolean {
-  return role === 'OWNER' || role === 'EDITOR' || role === 'OPERATOR';
+  return role === 'OWNER' || role === 'MANAGER' || role === 'EDITOR' || role === 'OPERATOR';
 }
 
 export async function getAuthStatus(): Promise<{

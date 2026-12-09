@@ -151,8 +151,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onClose, onStore
     if (!user || !isStaff) return;
     setLoading(true);
     try {
-      const canEditCatalog = user.role === 'OWNER' || user.role === 'EDITOR';
-      const canManageOrders = user.role === 'OWNER' || user.role === 'OPERATOR';
+      const canEditCatalog =
+        user.role === 'OWNER' || user.role === 'MANAGER' || user.role === 'EDITOR';
+      const canManageOrders =
+        user.role === 'OWNER' || user.role === 'MANAGER' || user.role === 'OPERATOR';
       const isOwner = user.role === 'OWNER';
 
       const [
@@ -803,6 +805,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onClose, onStore
     }
   };
 
+  const handleToggleUserActive = async (targetUserId: string, nextActive: boolean) => {
+    try {
+      const res = await authFetch(`/api/v1/admin/users/${targetUserId}/role`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ isActive: nextActive }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        showNotification(
+          nextActive ? 'Acesso do usuário destrancado!' : 'Usuário trancado imediatamente!'
+        );
+        loadAllData();
+      } else {
+        showNotification(data.error?.message || 'Não foi possível alterar o status.', 'error');
+      }
+    } catch {
+      showNotification('Erro ao alterar status do usuário.', 'error');
+    }
+  };
+
   const filteredProducts = products.filter(p => {
     const matchesSearch = productSearch === '' ||
       p.name.toLowerCase().includes(productSearch.toLowerCase()) ||
@@ -969,8 +992,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onClose, onStore
     );
   }
 
-  const canEditCatalog = user.role === 'OWNER' || user.role === 'EDITOR';
-  const canManageOrders = user.role === 'OWNER' || user.role === 'OPERATOR';
+  const canEditCatalog =
+    user.role === 'OWNER' || user.role === 'MANAGER' || user.role === 'EDITOR';
+  const canManageOrders =
+    user.role === 'OWNER' || user.role === 'MANAGER' || user.role === 'OPERATOR';
   const isOwner = user.role === 'OWNER';
 
   return (
@@ -3568,7 +3593,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onClose, onStore
                   <span>Adicionar Membro da Equipe (RBAC)</span>
                 </h3>
                 <p className="text-xs text-zinc-500 mt-0.5">
-                  Defina papéis reais validados no servidor PostgreSQL: Proprietário, Editor, Operador ou Cliente.
+                  Defina papéis validados no servidor: <strong>MANAGER</strong> tem acesso quase total (catálogo, achadinhos, pedidos, estoque, vitrine e Live), mas nunca acessa equipe/trava de usuários, chaves de integração, variáveis de IA ou auditoria (exclusivos de <strong>OWNER</strong>).
                 </p>
               </div>
 
@@ -3603,9 +3628,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onClose, onStore
                   onChange={(e) => setNewMember({ ...newMember, role: e.target.value as AuthRole })}
                   className="p-2 border border-zinc-300 rounded-xs bg-white font-bold"
                 >
-                  <option value="EDITOR">EDITOR (Catálogo & Loja)</option>
-                  <option value="OPERATOR">OPERATOR (Pedidos & Estoque)</option>
-                  <option value="OWNER">OWNER (Proprietário)</option>
+                  <option value="MANAGER">MANAGER (Quase Total — sem Equipe/Variáveis)</option>
+                  <option value="EDITOR">EDITOR (Catálogo, Achadinhos & Live)</option>
+                  <option value="OPERATOR">OPERATOR (Pedidos, Estoque & Live)</option>
+                  <option value="OWNER">OWNER (Proprietário — Total)</option>
                   <option value="CUSTOMER">CUSTOMER (Cliente)</option>
                 </select>
                 <button
@@ -3631,32 +3657,50 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onClose, onStore
                       <th className="py-2.5 px-3">E-mail</th>
                       <th className="py-2.5 px-3">Papel Atual</th>
                       <th className="py-2.5 px-3">Alterar Papel</th>
+                      <th className="py-2.5 px-3">Acesso</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-zinc-100">
-                    {teamUsers.map((u) => (
-                      <tr key={u.id} className="hover:bg-zinc-50">
-                        <td className="py-2.5 px-3 font-semibold text-zinc-900">{u.name}</td>
-                        <td className="py-2.5 px-3 font-mono text-zinc-600">{u.email}</td>
-                        <td className="py-2.5 px-3">
-                          <span className="px-2 py-0.5 bg-zinc-100 border border-zinc-200 rounded-xs font-mono font-bold text-[10px]">
-                            {u.role}
-                          </span>
-                        </td>
-                        <td className="py-2.5 px-3">
-                          <select
-                            value={u.role}
-                            onChange={(e) => handleUpdateUserRole(u.id, e.target.value as AuthRole)}
-                            className="p-1.5 border border-zinc-300 rounded-xs bg-white text-xs font-medium cursor-pointer"
-                          >
-                            <option value="OWNER">OWNER (Proprietário)</option>
-                            <option value="EDITOR">EDITOR</option>
-                            <option value="OPERATOR">OPERATOR</option>
-                            <option value="CUSTOMER">CUSTOMER</option>
-                          </select>
-                        </td>
-                      </tr>
-                    ))}
+                    {teamUsers.map((u) => {
+                      const active = u.isActive !== false;
+                      return (
+                        <tr key={u.id} className={`hover:bg-zinc-50 ${!active ? 'opacity-65 bg-zinc-50/70' : ''}`}>
+                          <td className="py-2.5 px-3 font-semibold text-zinc-900">{u.name}</td>
+                          <td className="py-2.5 px-3 font-mono text-zinc-600">{u.email}</td>
+                          <td className="py-2.5 px-3">
+                            <span className="px-2 py-0.5 bg-zinc-100 border border-zinc-200 rounded-xs font-mono font-bold text-[10px]">
+                              {u.role}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3">
+                            <select
+                              value={u.role}
+                              onChange={(e) => handleUpdateUserRole(u.id, e.target.value as AuthRole)}
+                              className="p-1.5 border border-zinc-300 rounded-xs bg-white text-xs font-medium cursor-pointer"
+                            >
+                              <option value="OWNER">OWNER (Proprietário)</option>
+                              <option value="MANAGER">MANAGER (Quase Total)</option>
+                              <option value="EDITOR">EDITOR</option>
+                              <option value="OPERATOR">OPERATOR</option>
+                              <option value="CUSTOMER">CUSTOMER</option>
+                            </select>
+                          </td>
+                          <td className="py-2.5 px-3 whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => void handleToggleUserActive(u.id, !active)}
+                              className={`px-2.5 py-1 text-[11px] font-semibold border rounded-xs cursor-pointer ${
+                                active
+                                  ? 'bg-white border-zinc-300 text-zinc-800 hover:bg-rose-50 hover:border-rose-300 hover:text-rose-700'
+                                  : 'bg-rose-50 border-rose-300 text-rose-700 hover:bg-emerald-50 hover:border-emerald-300 hover:text-emerald-700'
+                              }`}
+                            >
+                              {active ? 'Ativo · Trancar' : 'Trancado · Destrancar'}
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

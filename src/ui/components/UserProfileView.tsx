@@ -31,6 +31,7 @@ interface UserProfileViewProps {
 
 const ROLE_LABELS: Record<AuthRole, string> = {
   OWNER: 'Proprietário • Acesso Total',
+  MANAGER: 'Gerente Geral • Acesso Operacional Quase Total',
   EDITOR: 'Editor de Coleção & Conteúdo',
   OPERATOR: 'Operador de Pedidos & Estoque',
   CUSTOMER: 'Cliente Searchy • by Edson Grubert',
